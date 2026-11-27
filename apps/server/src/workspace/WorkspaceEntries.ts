@@ -30,6 +30,7 @@ import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
@@ -165,6 +166,7 @@ const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
+  const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
   const workspaceSearchIndexes = yield* WorkspaceSearchIndex.WorkspaceSearchIndexMap;
   let pendingSymlinkTargetStats = 0;
   const statSymlinkTarget = (candidate: { readonly name: string; readonly fullPath: string }) => {
@@ -440,29 +442,37 @@ export const make = Effect.gen(function* () {
                   relativePath: directoryPath,
                 })
                 .pipe(Effect.mapError(toError));
-        const { entries, throughSymlink, nestedGitRoots } = yield* Effect.tryPromise({
+        const isSameOrInside = (parent: string, child: string) => {
+          const relativeChild = path.relative(parent, child);
+          return (
+            relativeChild !== ".." &&
+            !relativeChild.startsWith(`..${path.sep}`) &&
+            !path.isAbsolute(relativeChild)
+          );
+        };
+        // A link may lead into another known workspace, as a worktree thread of a plain project
+        // folder links the folder's non-repository entries back to the project.
+        const { root, directory } = yield* Effect.tryPromise({
+          try: async () => ({
+            root: await NodeFSP.realpath(normalizedCwd),
+            directory: await NodeFSP.realpath(target.absolutePath),
+          }),
+          catch: toError,
+        });
+        const relative = path.relative(root, directory);
+        const directoryOutsideRoot = !isSameOrInside(root, directory);
+        if (
+          (directoryOutsideRoot ? directory : relative).split(path.sep).includes(".git") ||
+          target.relativePath.split("/").includes(".git") ||
+          (directoryOutsideRoot && !(yield* knownWorkspaces.contains(directory)))
+        ) {
+          return yield* toError(
+            new Error("Directory must be inside a known workspace and outside .git."),
+          );
+        }
+        const listed = yield* Effect.tryPromise({
           try: async () => {
-            const root = await NodeFSP.realpath(normalizedCwd);
-            const directory = await NodeFSP.realpath(target.absolutePath);
-            const relative = path.relative(root, directory);
-            if (
-              relative === ".." ||
-              relative.startsWith(`..${path.sep}`) ||
-              path.isAbsolute(relative) ||
-              relative.split(path.sep).includes(".git") ||
-              target.relativePath.split("/").includes(".git")
-            ) {
-              throw new Error("Directory must be inside the workspace and outside .git.");
-            }
             const children = await NodeFSP.readdir(directory, { withFileTypes: true });
-            const isSameOrInside = (parent: string, child: string) => {
-              const relativeChild = path.relative(parent, child);
-              return (
-                relativeChild !== ".." &&
-                !relativeChild.startsWith(`..${path.sep}`) &&
-                !path.isAbsolute(relativeChild)
-              );
-            };
             // Reject canonical ancestors so "Expand all folders" cannot follow a cycle.
             let visitedFolders: Promise<ReadonlyArray<string>> | undefined;
             const loadVisitedFolders = () =>
@@ -475,38 +485,44 @@ export const make = Effect.gen(function* () {
                 }
                 return folders;
               })());
-            const resolveSymlinkKind = async (
-              name: string,
-            ): Promise<ProjectEntry["kind"] | undefined> => {
+            /** A link resolving outside the root carries its target, checked once listing ends. */
+            type ChildKind = { readonly kind: ProjectEntry["kind"]; readonly outsideRoot?: string };
+            const resolveSymlinkKind = async (name: string): Promise<ChildKind | undefined> => {
               const resolved = await NodeFSP.realpath(path.join(directory, name)).catch(
                 () => undefined,
               );
+              if (resolved === undefined) return undefined;
+              const outsideRoot = !isSameOrInside(root, resolved);
               if (
-                resolved === undefined ||
-                !isSameOrInside(root, resolved) ||
-                path.relative(root, resolved).split(path.sep).includes(".git")
+                (outsideRoot ? resolved : path.relative(root, resolved))
+                  .split(path.sep)
+                  .includes(".git")
               ) {
                 return undefined;
               }
               const stat = await NodeFSP.stat(resolved).catch(() => undefined);
-              if (stat?.isFile()) return "file";
-              if (!stat?.isDirectory()) return undefined;
-              const folders = await loadVisitedFolders();
-              return folders.some((folder) => isSameOrInside(resolved, folder))
-                ? undefined
-                : "directory";
+              let kind: ProjectEntry["kind"];
+              if (stat?.isFile()) {
+                kind = "file";
+              } else {
+                if (!stat?.isDirectory()) return undefined;
+                const folders = await loadVisitedFolders();
+                if (folders.some((folder) => isSameOrInside(resolved, folder))) return undefined;
+                kind = "directory";
+              }
+              return outsideRoot ? { kind, outsideRoot: resolved } : { kind };
             };
             // Bound filesystem work for directories such as pnpm node_modules.
-            const kinds: Array<ProjectEntry["kind"] | undefined> = [];
+            const kinds: Array<ChildKind | undefined> = [];
             for (let offset = 0; offset < children.length; offset += SYMLINK_RESOLVE_BATCH_SIZE) {
               kinds.push(
                 ...(await Promise.all(
                   children
                     .slice(offset, offset + SYMLINK_RESOLVE_BATCH_SIZE)
-                    .map(async (child): Promise<ProjectEntry["kind"] | undefined> => {
+                    .map(async (child): Promise<ChildKind | undefined> => {
                       if (child.name === ".git") return undefined;
-                      if (child.isDirectory()) return "directory";
-                      if (child.isFile()) return "file";
+                      if (child.isDirectory()) return { kind: "directory" };
+                      if (child.isFile()) return { kind: "file" };
                       return child.isSymbolicLink() ? resolveSymlinkKind(child.name) : undefined;
                     }),
                 )),
@@ -523,22 +539,38 @@ export const make = Effect.gen(function* () {
             }
             return {
               nestedGitRoots,
-              entries: children.flatMap((child, index): ProjectEntry[] => {
-                const kind = kinds[index];
-                if (kind === undefined) return [];
+              entries: children.flatMap((child, index) => {
+                const childKind = kinds[index];
+                if (childKind === undefined) return [];
                 return [
                   {
-                    path: target.relativePath ? `${target.relativePath}/${child.name}` : child.name,
-                    kind,
+                    entry: {
+                      path: target.relativePath
+                        ? `${target.relativePath}/${child.name}`
+                        : child.name,
+                      kind: childKind.kind,
+                    } satisfies ProjectEntry,
+                    outsideRoot: childKind.outsideRoot,
                   },
                 ];
               }),
-              // Git refuses to classify paths beyond a symbolic link.
-              throughSymlink: relative !== target.relativePath.split("/").join(path.sep),
             };
           },
           catch: toError,
         });
+        const nestedGitRoots = listed.nestedGitRoots;
+        const entries = (yield* Effect.forEach(
+          listed.entries,
+          ({ entry, outsideRoot }) =>
+            outsideRoot === undefined
+              ? Effect.succeed(entry)
+              : knownWorkspaces
+                  .contains(outsideRoot)
+                  .pipe(Effect.map((known) => (known ? entry : undefined))),
+          { concurrency: 4 },
+        )).filter((entry) => entry !== undefined);
+        // Git refuses to classify paths beyond a symbolic link.
+        const throughSymlink = relative !== target.relativePath.split("/").join(path.sep);
         let gitRoot = "";
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.

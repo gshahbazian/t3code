@@ -14,6 +14,7 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 
@@ -22,8 +23,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...actual, readdir: vi.fn(actual.readdir) };
 });
 
+const KNOWN_PROJECT_PREFIX = "t3code-known-project-";
+const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+  contains: (realPath) => Effect.succeed(realPath.includes(KNOWN_PROJECT_PREFIX)),
+});
+
 const layerTest = Layer.empty.pipe(
-  Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
+  Layer.provideMerge(
+    WorkspaceEntries.layer.pipe(
+      Layer.provide(WorkspacePaths.layer),
+      Layer.provide(layerKnownWorkspacesTest),
+    ),
+  ),
   Layer.provideMerge(WorkspacePaths.layer),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provide(
@@ -186,6 +197,44 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
           entries: [{ path: "linkdir/nested.txt", kind: "file" }],
           truncated: false,
         });
+      }),
+    );
+
+    it.effect("lists links into another known workspace and the folders below them", () =>
+      // A worktree thread of a plain project folder links non-repository folders back to it.
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const cwd = yield* makeTempDir();
+        const project = yield* makeTempDir({ prefix: KNOWN_PROJECT_PREFIX });
+        const outside = yield* makeTempDir();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(project, "_files/specs/design.md");
+        yield* writeTextFile(project, "notes.md");
+        yield* writeTextFile(outside, "secret.md");
+        yield* fileSystem.symlink(path.join(project, "_files"), path.join(cwd, "_files"));
+        yield* fileSystem.symlink(path.join(project, "notes.md"), path.join(cwd, "notes.md"));
+        yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const root = yield* workspaceEntries.list({ cwd, directoryPath: "" });
+        expect(root.entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+          { path: "_files", kind: "directory" },
+          { path: "notes.md", kind: "file" },
+        ]);
+        expect(yield* workspaceEntries.list({ cwd, directoryPath: "_files" })).toEqual({
+          entries: [{ path: "_files/specs", kind: "directory" }],
+          truncated: false,
+        });
+        expect(yield* workspaceEntries.list({ cwd, directoryPath: "_files/specs" })).toEqual({
+          entries: [{ path: "_files/specs/design.md", kind: "file" }],
+          truncated: false,
+        });
+        const error = yield* workspaceEntries
+          .list({ cwd, directoryPath: "outside-link" })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("WorkspaceEntriesReadDirectoryError");
       }),
     );
 
