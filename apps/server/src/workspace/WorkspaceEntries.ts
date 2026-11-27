@@ -26,7 +26,8 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isExplicitRelativePath, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+import { isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
+import { normalizeSearchQuery, scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -162,6 +163,38 @@ const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
 
+/** Places each linked entry before the first result that matches the query less closely. */
+function mergeLinkedEntries(
+  indexed: ProjectSearchEntriesResult,
+  linked: ProjectSearchEntriesResult,
+  query: string,
+  limit: number,
+): ProjectSearchEntriesResult {
+  const score = (entry: ProjectEntry) =>
+    scoreSubsequenceMatch(entry.path.toLowerCase(), query) ?? Number.POSITIVE_INFINITY;
+  const indexedPaths = new Set(indexed.entries.map((entry) => entry.path));
+  const pending = linked.entries
+    .filter((entry) => !indexedPaths.has(entry.path))
+    .map((entry) => ({ entry, score: score(entry) }))
+    .toSorted((left, right) =>
+      left.score === right.score ? 0 : left.score < right.score ? -1 : 1,
+    );
+  const entries: ProjectEntry[] = [];
+  let nextPending = 0;
+  for (const entry of indexed.entries) {
+    const entryScore = score(entry);
+    while (nextPending < pending.length && pending[nextPending]!.score < entryScore) {
+      entries.push(pending[nextPending++]!.entry);
+    }
+    entries.push(entry);
+  }
+  for (; nextPending < pending.length; nextPending += 1) entries.push(pending[nextPending]!.entry);
+  return {
+    entries: entries.slice(0, limit),
+    truncated: indexed.truncated || linked.truncated || entries.length > limit,
+  };
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
@@ -202,6 +235,88 @@ export const make = Effect.gen(function* () {
     }
     lastSearchedAt.set(indexKey, now);
   };
+
+  const withSearchIndex = <A, E>(
+    cwd: string,
+    variant: WorkspaceSearchIndex.WorkspaceSearchIndexVariant,
+    use: (searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"]) => Effect.Effect<A, E>,
+  ) => {
+    const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(cwd, variant);
+    return Effect.gen(function* () {
+      markSearched(indexKey, yield* Clock.currentTimeMillis);
+      return yield* use(yield* WorkspaceSearchIndex.WorkspaceSearchIndex);
+    }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+  };
+
+  // Search skips links that leave the workspace. One into another known workspace, as a worktree
+  // thread of a plain project folder links non-repository entries back to the project, is
+  // searched through that folder's own index. Checked once per symlink scan, not per keystroke.
+  const knownLinksByScan = new WeakMap<
+    ReadonlyArray<WorkspaceSearchIndex.OutsideLink>,
+    ReadonlyArray<WorkspaceSearchIndex.OutsideLink>
+  >();
+  const knownOutsideLinks = Effect.fn("WorkspaceEntries.knownOutsideLinks")(function* (
+    searchIndex: WorkspaceSearchIndex.WorkspaceSearchIndex["Service"],
+  ) {
+    const links = yield* searchIndex.listOutsideLinks();
+    if (links.length === 0) return links;
+    const cached = knownLinksByScan.get(links);
+    if (cached !== undefined) return cached;
+    const known = (yield* Effect.forEach(
+      links,
+      (link) =>
+        knownWorkspaces.contains(link.target).pipe(Effect.map((isKnown) => isKnown && link)),
+      { concurrency: 4 },
+    )).filter((link) => link !== false);
+    knownLinksByScan.set(links, known);
+    return known;
+  });
+
+  /** A linked folder that cannot be searched is left out rather than failing the search. */
+  const skipLinkedFolder =
+    <A>(link: WorkspaceSearchIndex.OutsideLink, fallback: A) =>
+    (cause: unknown) =>
+      Effect.logWarning("Failed to search a linked folder", {
+        path: link.path,
+        target: link.target,
+        cause,
+      }).pipe(Effect.as(fallback));
+
+  const searchLinkedEntries = Effect.fn("WorkspaceEntries.searchLinkedEntries")(function* (
+    links: ReadonlyArray<WorkspaceSearchIndex.OutsideLink>,
+    query: string,
+    input: ProjectSearchEntriesInput,
+  ) {
+    const results = yield* Effect.forEach(
+      links,
+      Effect.fnUntraced(function* (link) {
+        const entries: ProjectEntry[] = [];
+        const kindMatches = input.imageOnly
+          ? link.kind === "file" && isProjectFaviconPath(link.path)
+          : input.kind === undefined || input.kind === link.kind;
+        if (kindMatches && scoreSubsequenceMatch(link.path.toLowerCase(), query) !== null) {
+          entries.push({ path: link.path, kind: link.kind });
+        }
+        if (link.kind !== "directory") return { entries, truncated: false };
+        const prefix = `${link.path}/`;
+        const linked = yield* withSearchIndex(link.target, "paths", (searchIndex) =>
+          searchIndex.search(
+            query.startsWith(prefix) ? query.slice(prefix.length) : query,
+            input.limit,
+            input.kind,
+            input.imageOnly,
+          ),
+        ).pipe(Effect.catch(skipLinkedFolder(link, { entries: [], truncated: false })));
+        for (const entry of linked.entries) entries.push({ ...entry, path: prefix + entry.path });
+        return { entries, truncated: linked.truncated };
+      }),
+      { concurrency: 4 },
+    );
+    return {
+      entries: results.flatMap((result) => result.entries),
+      truncated: results.some((result) => result.truncated),
+    };
+  });
 
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd) {
@@ -319,12 +434,21 @@ export const make = Effect.gen(function* () {
       const normalizedQuery = normalizeSearchQuery(input.query, {
         trimLeadingPattern: /^[@./]+/,
       });
-      const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
-      markSearched(indexKey, yield* Clock.currentTimeMillis);
-      const result = yield* Effect.gen(function* () {
-        const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-        return yield* searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly);
-      }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+      const searched = yield* withSearchIndex(normalizedCwd, "paths", (searchIndex) =>
+        Effect.all({
+          result: searchIndex.search(normalizedQuery, input.limit, input.kind, input.imageOnly),
+          links: knownOutsideLinks(searchIndex),
+        }),
+      );
+      const result =
+        searched.links.length === 0
+          ? searched.result
+          : mergeLinkedEntries(
+              searched.result,
+              yield* searchLinkedEntries(searched.links, normalizedQuery, input),
+              normalizedQuery,
+              input.limit,
+            );
       if (input.kind === "directory" || input.imageOnly) return result;
       const worktreeFiles = yield* findNestedWorktreeFiles(
         normalizedCwd,
@@ -413,12 +537,44 @@ export const make = Effect.gen(function* () {
     "WorkspaceEntries.searchContents",
   )(function* (input) {
     const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
-    const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "content");
-    markSearched(indexKey, yield* Clock.currentTimeMillis);
-    return yield* Effect.gen(function* () {
-      const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
-      return yield* searchIndex.searchContents(input);
-    }).pipe(Effect.provide(workspaceSearchIndexes.get(indexKey)));
+    const { result, links } = yield* withSearchIndex(normalizedCwd, "content", (searchIndex) =>
+      Effect.all({
+        result: searchIndex.searchContents(input),
+        links: knownOutsideLinks(searchIndex),
+      }),
+    );
+    const folders = links.filter((link) => link.kind === "directory");
+    if (folders.length === 0) return result;
+    const linked = yield* Effect.forEach(
+      folders,
+      (link) =>
+        withSearchIndex(link.target, "content", (searchIndex) =>
+          searchIndex.searchContents(input),
+        ).pipe(
+          Effect.map((linkedResult) => ({
+            truncated: linkedResult.truncated,
+            matches: linkedResult.matches.map((match) => ({
+              ...match,
+              path: `${link.path}/${match.path}`,
+            })),
+          })),
+          Effect.catch(skipLinkedFolder(link, { truncated: false, matches: [] })),
+        ),
+      { concurrency: 4 },
+    );
+    // Each folder ranks its own matches, so the merged list reads in path order; the sort is
+    // stable, keeping a file's matches in line order.
+    const matches = [...result.matches, ...linked.flatMap((folder) => folder.matches)].toSorted(
+      (left, right) => (left.path === right.path ? 0 : left.path < right.path ? -1 : 1),
+    );
+    return {
+      ...result,
+      matches: matches.slice(0, input.limit),
+      truncated:
+        result.truncated ||
+        linked.some((folder) => folder.truncated) ||
+        matches.length > input.limit,
+    };
   });
 
   const list: WorkspaceEntries["Service"]["list"] = Effect.fn("WorkspaceEntries.list")(

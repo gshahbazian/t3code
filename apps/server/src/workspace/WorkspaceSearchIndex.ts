@@ -150,8 +150,20 @@ export class WorkspaceSearchIndex extends Context.Service<
       WorkspaceSearchIndexScanTimedOut | WorkspaceSearchIndexSearchFailed
     >;
     readonly refresh: () => Effect.Effect<void, WorkspaceSearchIndexRefreshFailed>;
+    /**
+     * Visible links that resolve outside the workspace, which search otherwise skips. The same
+     * array comes back until the links are rescanned, so callers can cache per result.
+     */
+    readonly listOutsideLinks: () => Effect.Effect<ReadonlyArray<OutsideLink>>;
   }
 >()("t3/workspace/WorkspaceSearchIndex") {}
+
+export interface OutsideLink {
+  readonly path: string;
+  readonly kind: ProjectEntryKind;
+  /** The link's real target. */
+  readonly target: string;
+}
 
 // Only the host separator becomes `/`: on POSIX `\` is a file name character.
 function toPosixPath(input: string, hostIsWindows: boolean): string {
@@ -405,6 +417,7 @@ function withDirectoryAncestors(entries: ReadonlyArray<ProjectEntry>): ProjectEn
 interface ScannedDirectory {
   readonly directory: string;
   readonly links: ReadonlyArray<ProjectEntry>;
+  readonly outsideLinks: ReadonlyArray<OutsideLink>;
   /** Every symlink in the folder, including ones dropped for leaving the workspace. */
   readonly linkPaths: ReadonlyArray<string>;
   /** A nested repository (or the workspace's own), whose ignore rules own what is below it. */
@@ -432,6 +445,7 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
   );
   const links: ProjectEntry[] = [];
+  const outsideLinks: OutsideLink[] = [];
   const linkPaths: string[] = [];
   let isRepository = false;
   let ignoreFile: string | undefined;
@@ -452,18 +466,29 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
     ]).pipe(Effect.orElseSucceed(() => undefined));
     if (!target) continue;
     const relative = path.relative(root, target[0]);
+    const outside =
+      relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
     if (
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative) ||
-      relative.split(path.sep).includes(".git") ||
+      (outside ? target[0] : relative).split(path.sep).includes(".git") ||
       (target[1].type !== "Directory" && target[1].type !== "File")
     ) {
       continue;
     }
-    links.push({ path: entryPath, kind: target[1].type === "Directory" ? "directory" : "file" });
+    const kind = target[1].type === "Directory" ? "directory" : "file";
+    if (outside) {
+      outsideLinks.push({ path: entryPath, kind, target: target[0] });
+    } else {
+      links.push({ path: entryPath, kind });
+    }
   }
-  return { directory, links, linkPaths, isRepository, ignoreFile } satisfies ScannedDirectory;
+  return {
+    directory,
+    links,
+    outsideLinks,
+    linkPaths,
+    isRepository,
+    ignoreFile,
+  } satisfies ScannedDirectory;
 });
 
 /** Whether `entryPath` is `directory` itself or below it. */
@@ -1020,9 +1045,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
       { concurrency: SYMLINK_SCAN_CONCURRENCY },
     );
-    const candidates = scanned.flatMap((directory) => directory.links);
+    const insideLinks = scanned.flatMap((directory) => directory.links);
+    const outsideLinks = scanned.flatMap((directory) => directory.outsideLinks);
+    // Outside links answer to the same ignore rules as any other link.
+    const candidates: ReadonlyArray<ProjectEntry> = [...insideLinks, ...outsideLinks];
     const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
+    if (candidates.length === 0) {
+      return { entries: insideLinks, outsideLinks, linkPaths, indexComplete };
+    }
 
     const ignoreFiles = scanned
       .flatMap(({ directory, ignoreFile }) =>
@@ -1052,12 +1082,14 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
         { concurrency: 4 },
       )).flat(),
     );
+    const visible = (entry: ProjectEntry) =>
+      (decisions.get(entry.path) === undefined
+        ? !ignored.has(entry.path)
+        : decisions.get(entry.path) === "included") &&
+      !isIgnoredPath(ignoredPaths, entry.path, hostIsWindows);
     return {
-      entries: candidates.filter((entry) =>
-        decisions.get(entry.path) === undefined
-          ? !ignored.has(entry.path)
-          : decisions.get(entry.path) === "included",
-      ),
+      entries: insideLinks.filter(visible),
+      outsideLinks: outsideLinks.filter(visible),
       linkPaths,
       indexComplete,
     };
@@ -1153,6 +1185,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       entries: result.entries.filter(
         (entry) => !isIgnoredPath(ignoredPaths, entry.path, hostIsWindows),
       ),
+      outsideLinks: result.outsideLinks,
       linkPaths: result.linkPaths,
     };
   });
@@ -1419,7 +1452,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     };
   });
 
-  return WorkspaceSearchIndex.of({ list, refresh, search, searchContents });
+  const listOutsideLinks: WorkspaceSearchIndex["Service"]["listOutsideLinks"] = () =>
+    listSymlinkEntries().pipe(Effect.map((result) => result.outsideLinks));
+
+  return WorkspaceSearchIndex.of({ list, refresh, search, searchContents, listOutsideLinks });
 });
 
 export const WORKSPACE_SEARCH_INDEX_VARIANTS = ["paths", "content"] as const;

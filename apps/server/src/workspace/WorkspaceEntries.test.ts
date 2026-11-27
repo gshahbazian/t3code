@@ -619,6 +619,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         }
       }),
     );
+    it.effect("finds files inside links into another known workspace", () =>
+      // A worktree thread of a plain project folder links non-repository folders back to it.
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-symlinks-", git: true });
+        const project = yield* makeTempDir({ prefix: KNOWN_PROJECT_PREFIX });
+        const outside = yield* makeTempDir({ prefix: "t3code-workspace-symlinks-outside-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "src/index.ts", "export {};");
+        yield* writeTextFile(project, "_files/specs/client-tools-design.md", "# Design\n");
+        yield* writeTextFile(project, "hidden/client-tools-hidden.md", "# Hidden\n");
+        yield* writeTextFile(outside, "client-tools-secret.md", "# Secret\n");
+        yield* fileSystem.symlink(path.join(project, "_files"), path.join(cwd, "_files"));
+        yield* fileSystem.symlink(path.join(project, "hidden"), path.join(cwd, "hidden"));
+        yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+        yield* writeTextFile(cwd, ".gitignore", "hidden\n");
+
+        const searched = yield* searchWorkspaceEntries({ cwd, query: "client-tools", limit: 100 });
+        expect(searched.entries.map((entry) => entry.path)).toEqual([
+          "_files/specs/client-tools-design.md",
+        ]);
+        const byLinkPath = yield* searchWorkspaceEntries({
+          cwd,
+          query: "_files/specs",
+          limit: 100,
+          kind: "directory",
+        });
+        expect(byLinkPath.entries).toContainEqual({ path: "_files/specs", kind: "directory" });
+      }),
+    );
+
     it.effect("skips symlinks that ignore rules hide or that leave the workspace", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
@@ -827,6 +859,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         ]);
         expect(result.matches[0]?.matchRanges).toEqual([{ start: 13, end: 19 }]);
         expect(result.truncated).toBe(false);
+      }),
+    );
+
+    it.effect("searches inside links into another known workspace", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-content-links-" });
+        const project = yield* makeTempDir({ prefix: KNOWN_PROJECT_PREFIX });
+        const outside = yield* makeTempDir({ prefix: "t3code-workspace-content-outside-" });
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* writeTextFile(cwd, "src/tools.ts", "const clientTools = 1;\n");
+        yield* writeTextFile(project, "_files/specs/design.md", "# Plan\nclientTools here\n");
+        yield* writeTextFile(outside, "secret.md", "clientTools secret\n");
+        yield* fileSystem.symlink(path.join(project, "_files"), path.join(cwd, "_files"));
+        yield* fileSystem.symlink(outside, path.join(cwd, "outside-link"));
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const result = yield* workspaceEntries.searchContents({
+          cwd,
+          query: "clientTools",
+          limit: 100,
+          caseSensitive: true,
+          wholeWord: false,
+          useRegex: false,
+        });
+
+        expect(result.matches.map((match) => [match.path, match.lineNumber])).toEqual([
+          ["_files/specs/design.md", 2],
+          ["src/tools.ts", 1],
+        ]);
+        expect(result.matches[0]?.matchRanges).toEqual([{ start: 0, end: 11 }]);
       }),
     );
 
