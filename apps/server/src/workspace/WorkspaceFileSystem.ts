@@ -230,6 +230,15 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  /**
+   * A link may lead into another known workspace, as a worktree thread of a plain project folder
+   * links the folder's non-repository entries back to the project. Both paths must be real paths.
+   */
+  const isInsideRootOrKnownWorkspace = (realWorkspaceRoot: string, realPath: string) =>
+    isInsideRealRoot(realWorkspaceRoot, realPath)
+      ? Effect.succeed(true)
+      : knownWorkspaces.contains(realPath);
+
   // Reject Git folders, including renamed bare repos whose config/hooks can execute; paths must be normalized.
   // Stop at linked worktrees' .git files since worktrees can sit inside bare repos.
   const isInGitFolder = async (absolutePath: string) => {
@@ -366,7 +375,7 @@ export const make = Effect.gen(function* () {
           cause,
         }),
     });
-    if (!isInsideRealRoot(realWorkspaceRoot, resolved.realTargetPath)) {
+    if (!(yield* isInsideRootOrKnownWorkspace(realWorkspaceRoot, resolved.realTargetPath))) {
       return yield* new WorkspaceFilePathEscapeError({
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
@@ -570,7 +579,7 @@ export const make = Effect.gen(function* () {
       }),
     );
     if (
-      !isInsideRealRoot(realWorkspaceRoot, realTargetPath) ||
+      !(yield* isInsideRootOrKnownWorkspace(realWorkspaceRoot, realTargetPath)) ||
       (yield* inGitFolder(realTargetPath)) ||
       (yield* inGitFolder(namedTargetPath))
     ) {

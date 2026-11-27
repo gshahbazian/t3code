@@ -50,7 +50,9 @@ const whitespaceFilePaths =
     : [" report.txt", "report.txt ", "\treport.txt\t", " "];
 
 const UNKNOWN_WORKSPACE_PREFIX = "t3code-unknown-workspace-";
+const KNOWN_PROJECT_PREFIX = "t3code-known-project-";
 const layerKnownWorkspacesTest = Layer.mock(KnownWorkspaces.KnownWorkspaces)({
+  contains: (realPath) => Effect.succeed(realPath.includes(KNOWN_PROJECT_PREFIX)),
   assertContains: (cwd) =>
     cwd.includes(UNKNOWN_WORKSPACE_PREFIX)
       ? Effect.fail(new KnownWorkspaces.UnknownWorkspaceError({ cwd }))
@@ -796,6 +798,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.md"]);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(
             "outside\n",
+          );
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "reads and writes through links into another known workspace",
+      () =>
+        Effect.gen(function* () {
+          const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          // A worktree thread of a plain project folder links non-repository folders back to it.
+          const project = yield* fileSystem.makeTempDirectoryScoped({
+            prefix: KNOWN_PROJECT_PREFIX,
+          });
+          const cwd = yield* makeTempDir;
+          yield* writeTextFile(project, "_files/specs/design.md", "# Design\n");
+          yield* fileSystem.symlink(path.join(project, "_files"), path.join(cwd, "_files"));
+
+          const read = yield* workspaceFileSystem.readFile({
+            cwd,
+            relativePath: "_files/specs/design.md",
+          });
+          expect(read.contents).toBe("# Design\n");
+
+          yield* workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "_files/plans/plan.md",
+            contents: "# Plan\n",
+          });
+          expect(yield* fileSystem.readFileString(path.join(project, "_files/plans/plan.md"))).toBe(
+            "# Plan\n",
           );
         }),
     );
