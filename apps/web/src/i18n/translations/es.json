@@ -12123,6 +12123,7 @@
     },
     ". Revisa la ruta del enlace o busca el archivo en Archivos."
   ],
+  "db167f3f071ffe19": "Citar las líneas seleccionadas",
   "a88409ec4e4a99a3": "No se pudo cargar la fuente.",
   "e57f07999371a29c": "Las vistas previas de fuentes están limitadas a 10 MB.",
   "2e6b284aee404f34": "La fuente no está disponible.",
@@ -17061,6 +17062,7 @@
   "b9dfc7a0e0eda610": "Reabrir pestaña cerrada",
   "e18fd44f484b3828": "Vista previa: enfocar URL",
   "12d674360d35e41c": "Vista previa: buscar en la página",
+  "a67adb91d760f9c9": "Archivo: Citar selección",
   "1ff0e38c0910f5b9": ["Hilo: saltar: ", ["n"]],
   "e4578896f73e2944": ["Selector de modelos: saltar: ", ["n"]],
   "c173c8bbc749f2b9": ["Ejecutar script: ", ["name"]],

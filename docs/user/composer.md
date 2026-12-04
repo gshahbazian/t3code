@@ -87,6 +87,8 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
 
+In the file pane (web and desktop), select text and click **Cite** to comment on it. In rendered Markdown, `Tab` also reaches **Cite**. To cite from the keyboard in the source editor, where `Tab` indents, bind **File: Cite Selection** in **Settings → Keybindings**; it has no default shortcut. In rendered Markdown, your comment starts with the exact text you selected, shown as-is, and also includes the source lines that hold it; those lines can cover more than the selection, such as a whole block or every footnote. A very long selection is quoted as an excerpt.
+
 ## Recall a sent prompt
 
 On web and desktop, press `ArrowUp` in an empty composer to recall earlier prompts in the thread. Older prompts load as you reach them. Press `ArrowDown` to move forward. Recall restores prompt text along with thread and machine mentions. Editing a recalled prompt turns it into a normal draft.

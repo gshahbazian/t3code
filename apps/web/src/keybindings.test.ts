@@ -14,6 +14,7 @@ import {
 import {
   effectiveShortcutsForCommand,
   formatShortcutLabel,
+  isFileCiteSelectionShortcut,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
   isTerminalNewShortcut,
@@ -397,6 +398,29 @@ describe("thread navigation helpers", () => {
         },
       ),
     );
+  });
+});
+
+describe("file cite selection shortcut", () => {
+  it("has no default, so no layout's key can make it steal another shortcut", () => {
+    // French AZERTY types `'` on Digit4: a `mod+'` default would match thread jump 4's keys.
+    const azertyModFour = event({ key: "'", code: "Digit4", metaKey: true });
+    assert.isFalse(isFileCiteSelectionShortcut(azertyModFour, DEFAULT_RESOLVED_KEYBINDINGS));
+    assert.strictEqual(
+      resolveShortcutCommand(azertyModFour, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { isDesktop: true },
+      }),
+      "thread.jump.4",
+    );
+    assert.deepEqual(
+      effectiveShortcutsForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "file.citeSelection"),
+      [],
+    );
+    const withQuote = compileResolvedKeybindingsConfig([
+      { key: "mod+'", command: "file.citeSelection" },
+    ]);
+    assert.isTrue(isFileCiteSelectionShortcut(azertyModFour, withQuote));
   });
 });
 

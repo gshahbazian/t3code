@@ -12077,6 +12077,7 @@
     },
     ". Kontrollera länkens sökväg eller leta upp filen i Filer."
   ],
+  "db167f3f071ffe19": "Citera markerade rader",
   "a88409ec4e4a99a3": "Teckensnittet kunde inte läsas in.",
   "e57f07999371a29c": "Förhandsvisningar av teckensnitt är begränsade till 10 MB.",
   "2e6b284aee404f34": "Teckensnittet är inte tillgängligt.",
@@ -16967,6 +16968,7 @@
   "b9dfc7a0e0eda610": "Öppna stängd flik igen",
   "e18fd44f484b3828": "Förhandsvisning: fokusera URL",
   "12d674360d35e41c": "Förhandsvisning: sök på sidan",
+  "a67adb91d760f9c9": "Fil: Citera markering",
   "1ff0e38c0910f5b9": ["Tråd: hoppa: ", ["n"]],
   "e4578896f73e2944": ["Modellväljare: hoppa: ", ["n"]],
   "c173c8bbc749f2b9": ["Kör skript: ", ["name"]],

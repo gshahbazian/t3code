@@ -12165,6 +12165,7 @@
     },
     ". Verifique o caminho do link ou localize o arquivo em Arquivos."
   ],
+  "db167f3f071ffe19": "Citar as linhas selecionadas",
   "a88409ec4e4a99a3": "Não foi possível carregar a fonte.",
   "e57f07999371a29c": "As pré-visualizações de fontes são limitadas a 10 MB.",
   "2e6b284aee404f34": "A fonte não está disponível.",
@@ -17104,6 +17105,7 @@
   "b9dfc7a0e0eda610": "Reabrir aba fechada",
   "e18fd44f484b3828": "Pré-visualização: focar URL",
   "12d674360d35e41c": "Pré-visualização: localizar na página",
+  "a67adb91d760f9c9": "Arquivo: Citar seleção",
   "1ff0e38c0910f5b9": ["Thread: ir para: ", ["n"]],
   "e4578896f73e2944": ["Seletor de modelos: ir para: ", ["n"]],
   "c173c8bbc749f2b9": ["Executar script: ", ["name"]],

@@ -12203,6 +12203,7 @@
     },
     ". Vérifiez le chemin du lien ou retrouvez le fichier dans Fichiers."
   ],
+  "db167f3f071ffe19": "Citer les lignes sélectionnées",
   "a88409ec4e4a99a3": "Impossible de charger la police.",
   "e57f07999371a29c": "Les aperçus de polices sont limités à 10 Mo.",
   "2e6b284aee404f34": "La police est indisponible.",
@@ -17153,6 +17154,7 @@
   "b9dfc7a0e0eda610": "Rouvrir l’onglet fermé",
   "e18fd44f484b3828": "Aperçu : focus sur l’URL",
   "12d674360d35e41c": "Aperçu : rechercher dans la page",
+  "a67adb91d760f9c9": "Fichier : Citer la sélection",
   "1ff0e38c0910f5b9": ["Fil : aller à : ", ["n"]],
   "e4578896f73e2944": ["Sélecteur de modèle : aller à : ", ["n"]],
   "c173c8bbc749f2b9": ["Lancer le script : ", ["name"]],
