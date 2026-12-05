@@ -1,6 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./ui/Dialog";
-import { ComposerContextId } from "@t3tools/contracts";
+import { ComposerContextId, type CitationContextRecord } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -14,7 +14,8 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
-import { AssistantCitationSheet } from "./AssistantCitationSheet";
+import { isCitationContextRecord, withCitationComment } from "@t3tools/shared/citationContext";
+import { AssistantCitationSheet, CitationRecordSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
 import {
@@ -40,6 +41,7 @@ import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
 import { useLinkedEnvironments } from "../state/peerLinks";
+import { useEnvironmentServerConfig } from "../state/entities";
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { AppText as Text } from "./ui/AppText";
 import {
@@ -96,6 +98,9 @@ export function ComposerEditor({
   );
   const linkedEnvironments = useLinkedEnvironments(environmentId ?? null);
   const models = useModelMentions(environmentId ?? draft.project?.environmentId, props.value);
+  const serverConfig = useEnvironmentServerConfig(
+    environmentId ?? draft.project?.environmentId ?? null,
+  );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const importing = draftKey ? contextImports[draftKey] === true : false;
   const pasteContext = async (
@@ -233,6 +238,31 @@ export function ComposerEditor({
             rememberComposerDraftSelection(draftKey, text, { start: cursor, end: cursor });
           changeText(text);
         };
+  const citationRecord = isCitationContextRecord(record) ? record : undefined;
+  const withCitation = (next: CitationContextRecord) =>
+    (draft.context?.records ?? []).map((entry) =>
+      entry.contextId === next.contextId ? next : entry,
+    );
+  const citationRecordFits = (next: CitationContextRecord) =>
+    assistantCitationDraftWithinLimit(
+      props.value,
+      withCitation(next),
+      serverConfig?.environment.capabilities.citationContext === true,
+    );
+  const commentCitationRecord = (comment: string) => {
+    if (!draftKey || !citationRecord) return;
+    const next = withCitationComment(citationRecord, comment);
+    if (!citationRecordFits(next)) {
+      Dialog.alert(
+        gt`Could not update quote`,
+        gt`This comment would make the message too long to send. Shorten the comment or draft.`,
+      );
+      return;
+    }
+    setComposerDraftContext(draftKey, { version: 1, records: withCitation(next) });
+  };
+  const canCommentCitationRecord =
+    !props.readOnly && props.editable !== false && draftKey !== undefined && draftKey !== null;
   return (
     <>
       {/* Reset revision history with the recreated iOS view without aborting context imports. */}
@@ -305,7 +335,19 @@ export function ComposerEditor({
           }
         />
       ) : null}
-      {selected && (selectedReference || selectedSkill) ? (
+      {citationRecord && (
+        <CitationRecordSheet
+          record={citationRecord}
+          onClose={() => setSelected(null)}
+          onRemove={removeSelected}
+          {...(canCommentCitationRecord && {
+            onCommentChange: commentCitationRecord,
+            canChangeComment: (comment: string) =>
+              citationRecordFits(withCitationComment(citationRecord, comment)),
+          })}
+        />
+      )}
+      {selected && !citationRecord && (selectedReference || selectedSkill) ? (
         <ComposerContextSheet
           label={
             selectedReference?.label ??

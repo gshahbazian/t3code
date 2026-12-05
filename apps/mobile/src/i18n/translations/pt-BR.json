@@ -6569,6 +6569,9 @@
     ["btw"],
     " para salvá-la."
   ],
+  "e0230f6de01c8d87": "Esta mensagem é longa demais para enviar. Encurte-a ou remova uma citação para salvá-la.",
+  "8673299cb93f3067": "Mensagem longa demais",
+  "5d251b664d45dfcb": "Esta mensagem é longa demais para enviar. Encurte-a ou remova uma citação.",
   "ee73f305272c8fa9": "Não foi possível salvar a mensagem da fila",
   "bec1ad1f8e0c8823": "Sua edição continua no editor de mensagens.",
   "38e12614234123c2": "Ela pode já ter começado. Sua edição continua no editor de mensagens.",
@@ -12815,5 +12818,8 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "4a1a8ac1bd977f25": [["path"], ", linha ", ["line"]],
+  "6aab890ca8f2bc2e": [["path"], ", linhas ", ["start"], "–", ["end"]],
+  "7bc57c2e0b2adf6f": "Remova parte do contexto do rascunho e cite o texto de novo."
 }

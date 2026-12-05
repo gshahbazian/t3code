@@ -1,5 +1,6 @@
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
+  type CitationContextRecord,
   EnvironmentContextRecord,
   type OrchestrationMessageContext,
   ThreadContextRecord,
@@ -9,6 +10,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { isCitationContextRecord } from "@t3tools/shared/citationContext";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Schema } from "effect";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
@@ -31,9 +33,14 @@ type ComposerPromptHistoryMessage = Parameters<typeof resolveUserMessagePresenta
 export interface ComposerPromptHistoryMentions {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly citations: ReadonlyArray<CitationContextRecord>;
 }
 
-const NO_MENTIONS: ComposerPromptHistoryMentions = { threadContexts: [], environmentContexts: [] };
+const NO_MENTIONS: ComposerPromptHistoryMentions = {
+  threadContexts: [],
+  environmentContexts: [],
+  citations: [],
+};
 
 interface ComposerPromptHistoryEntry {
   readonly id: string;
@@ -163,12 +170,15 @@ export function recallComposerMessage(
   const records = message.context?.records ?? [];
   const threadRecords = records.filter(isThreadContextRecord);
   const environmentRecords = records.filter(isEnvironmentContextRecord);
+  const citationRecords = records.filter(isCitationContextRecord);
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
         message.text,
         new Set([
-          ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
+          ...[...threadRecords, ...environmentRecords, ...citationRecords].map(
+            (record) => record.contextId,
+          ),
           ...attachmentChips.keys(),
         ]),
       ),
@@ -185,6 +195,7 @@ export function recallComposerMessage(
     mentions: {
       threadContexts: threadRecords.filter((record) => referenced.has(record.contextId)),
       environmentContexts: environmentRecords.filter((record) => referenced.has(record.contextId)),
+      citations: citationRecords.filter((record) => referenced.has(record.contextId)),
     },
   };
 }

@@ -139,6 +139,7 @@ export function useComposerContextImport(input: {
   const addComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.addEnvironmentContexts,
   );
+  const addComposerDraftCitation = useComposerDraftStore((store) => store.addCitationContext);
   const createAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, { reportFailure: false });
   const loadThreadTranscript = useAtomCommand(orchestrationEnvironment.threadTranscript, {
     reportFailure: false,
@@ -383,7 +384,9 @@ export function useComposerContextImport(input: {
                     ? existing.record.id
                     : undefined,
                 })
-              : existing?.kind === "thread" || existing?.kind === "environment"
+              : existing?.kind === "thread" ||
+                  existing?.kind === "environment" ||
+                  existing?.kind === "citation"
                 ? existing.record
                 : existing
                   ? (uploadedContextRecordFromDraft(existing) ?? undefined)
@@ -474,6 +477,16 @@ export function useComposerContextImport(input: {
             appendReference: false,
           });
           rewritten.set(record.contextId, record.contextId);
+          break;
+        }
+        case "citation": {
+          // An answer to an agent's question is plain text and cannot hold a quote record.
+          if (questionAttachmentTarget !== null) break;
+          const imported = conflicts
+            ? { ...record, contextId: toKindScopedComposerContextId("citation", randomUUID()) }
+            : record;
+          addComposerDraftCitation(composerDraftTarget, imported, { appendReference: false });
+          rewritten.set(record.contextId, imported.contextId);
           break;
         }
         case "image":

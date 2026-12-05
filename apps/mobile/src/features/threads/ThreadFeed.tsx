@@ -103,6 +103,8 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { ComposerContextSheet } from "../../components/ComposerContextSheet";
+import { CitationRecordSheet } from "../../components/AssistantCitationSheet";
+import { isCitationContextRecord } from "@t3tools/shared/citationContext";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
@@ -2902,6 +2904,10 @@ function UserMessageContent(props: UserMessageContentProps) {
       label: record ? displayLabel(record.label, record.contextId) : gt`Context unavailable`,
     });
   };
+  const selectedRecord = props.context?.records.find(
+    (record) => record.contextId === selected?.contextId,
+  );
+  const selectedCitation = isCitationContextRecord(selectedRecord) ? selectedRecord : undefined;
   return (
     <>
       <UserMessageMarkdownContent
@@ -2961,12 +2967,15 @@ function UserMessageContent(props: UserMessageContentProps) {
             ),
         }}
       />
-      {selected ? (
+      {selectedCitation && (
+        <CitationRecordSheet record={selectedCitation} onClose={() => setSelected(null)} />
+      )}
+      {selected && !selectedCitation ? (
         <ComposerContextSheet
           label={selected.label}
           environmentId={props.environmentId}
           records={props.context?.records}
-          record={props.context?.records.find((record) => record.contextId === selected.contextId)}
+          record={selectedRecord}
           onClose={() => setSelected(null)}
         />
       ) : null}

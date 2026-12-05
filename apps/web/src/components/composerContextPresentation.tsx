@@ -3,6 +3,7 @@ import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
   ChatAttachment,
+  CitationContextRecord,
   ComposerContextId,
   EnvironmentContextRecord,
   EnvironmentId,
@@ -47,6 +48,8 @@ import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
+import { type CitationCommentEditorProps, CitationRecordChip } from "./chat/AssistantCitationChip";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { ThreadContextChip } from "./ThreadContextChip";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import {
@@ -91,7 +94,8 @@ export type ComposerDraftContextRecord =
       contextId?: ComposerContextId | undefined;
     }
   | { kind: "thread"; record: ThreadContextRecord }
-  | { kind: "environment"; record: EnvironmentContextRecord };
+  | { kind: "environment"; record: EnvironmentContextRecord }
+  | { kind: "citation"; record: CitationContextRecord };
 
 export {
   ComposerContextActionsContext,
@@ -117,6 +121,7 @@ export function composerContextRecordsFromDraft(input: {
   previewAnnotations?: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  citations?: ReadonlyArray<CitationContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -190,6 +195,9 @@ export function composerContextRecordsFromDraft(input: {
   }
   for (const record of input.environmentContexts ?? []) {
     records.set(record.contextId, { kind: "environment", record });
+  }
+  for (const record of input.citations ?? []) {
+    records.set(record.contextId, { kind: "citation", record });
   }
   return records;
 }
@@ -519,6 +527,37 @@ function ComposerThreadContextChip(props: { record: ThreadContextRecord }) {
   );
 }
 
+/** Opens a quoted file when it lives in the workspace this composer's agent works in. */
+function useCitationFileOpener(record: CitationContextRecord): (() => void) | null {
+  const actions = use(ComposerContextActionsContext);
+  const anchor = record.anchor;
+  if (
+    anchor?.kind !== "file" ||
+    anchor.environmentId !== actions.environmentId ||
+    (anchor.workspaceRoot !== undefined && anchor.workspaceRoot !== actions.cwd)
+  ) {
+    return null;
+  }
+  return () => actions.openMention(anchor.path, anchor.lines?.start);
+}
+
+export function ComposerCitationContextChip(props: {
+  record: CitationContextRecord;
+  commentEditor?: CitationCommentEditorProps | undefined;
+}) {
+  const actions = use(ComposerContextActionsContext);
+  const onOpenFile = useCitationFileOpener(props.record);
+  return (
+    <CitationRecordChip
+      record={props.record}
+      copyMarkdown={formatComposerContextReference(props.record)}
+      environmentId={actions.environmentId}
+      onOpenFile={onOpenFile}
+      commentEditor={props.commentEditor}
+    />
+  );
+}
+
 function UnresolvedContextChip(props: { label: string }) {
   const gt = useGT();
   return (
@@ -546,6 +585,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
     "preview-annotation",
     "thread",
     "environment",
+    "citation",
   ],
   handlers: [
     {
@@ -638,6 +678,16 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       render: (entry, context) =>
         entry.kind === "environment" ? (
           <EnvironmentContextChip record={entry.record} />
+        ) : (
+          <UnresolvedContextChip label={context.label} />
+        ),
+    },
+    {
+      kind: "citation",
+      canRender: (entry) => entry.kind === "citation",
+      render: (entry, context) =>
+        entry.kind === "citation" ? (
+          <ComposerCitationContextChip record={entry.record} />
         ) : (
           <UnresolvedContextChip label={context.label} />
         ),

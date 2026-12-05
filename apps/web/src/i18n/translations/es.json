@@ -9105,6 +9105,14 @@
     },
     " caracteres."
   ],
+  "b347abf1deedde1c": [
+    "Los comentarios pueden tener hasta ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " caracteres."
+  ],
   "4ba4497d44b69930": "No se pudo abrir la respuesta citada",
   "9589508432b3f913": "Haz clic en la cita para volver a intentarlo.",
   "6d81f52fa8882a54": "El texto citado ha cambiado",
@@ -17061,6 +17069,7 @@
   "b9dfc7a0e0eda610": "Reabrir pestaña cerrada",
   "e18fd44f484b3828": "Vista previa: enfocar URL",
   "12d674360d35e41c": "Vista previa: buscar en la página",
+  "a67adb91d760f9c9": "Archivo: Citar selección",
   "1ff0e38c0910f5b9": ["Hilo: saltar: ", ["n"]],
   "e4578896f73e2944": ["Selector de modelos: saltar: ", ["n"]],
   "c173c8bbc749f2b9": ["Ejecutar script: ", ["name"]],
@@ -22429,5 +22438,6 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "1e72916316f1e93e": ["Abrir archivo citado: ", ["label"]]
 }

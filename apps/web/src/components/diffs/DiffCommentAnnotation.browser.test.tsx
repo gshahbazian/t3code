@@ -97,3 +97,60 @@ it.each(["textbox", "button"] as const)(
     expect(onCloseSheet).toHaveBeenCalledOnce();
   },
 );
+
+it("holds a comment longer than its limit and says why", async () => {
+  const onComment = vi.fn();
+  await using screen = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text=""
+      maxLength={5}
+      onCancel={() => {}}
+      onComment={onComment}
+    />,
+  );
+  const draft = screen.getByRole("textbox", { name: "Comment on lines 3" });
+  await draft.fill("too long");
+  await expect.element(screen.getByText("Comments can contain up to 5 characters.")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Comment" })).toBeDisabled();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).not.toHaveBeenCalled();
+
+  await draft.fill("short");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).toHaveBeenCalledExactlyOnceWith("short");
+});
+
+it("sends an empty comment only where the comment is optional", async () => {
+  const onComment = vi.fn();
+  await using required = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text=""
+      onCancel={() => {}}
+      onComment={onComment}
+    />,
+  );
+  await expect.element(required.getByRole("button", { name: "Comment" })).toBeDisabled();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).not.toHaveBeenCalled();
+  await required[Symbol.asyncDispose]();
+
+  await using optional = await render(
+    <DiffCommentAnnotation
+      kind="draft"
+      rangeLabel="3"
+      text=""
+      allowEmpty
+      onCancel={() => {}}
+      onComment={onComment}
+    />,
+  );
+  await expect.element(optional.getByRole("textbox", { name: "Comment on lines 3" })).toHaveFocus();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(onComment).toHaveBeenCalledExactlyOnceWith("");
+  await userEvent.click(optional.getByRole("button", { name: "Comment" }));
+  expect(onComment).toHaveBeenCalledTimes(2);
+});

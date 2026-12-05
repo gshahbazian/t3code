@@ -144,10 +144,15 @@ import {
   captureComposerDraftInsertion,
   getComposerDraftSnapshot,
   setFreshSessionPending,
-  insertComposerDraftText,
+  insertComposerDraftContext,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { messageCitationContextRecord } from "@t3tools/shared/citationContext";
+import {
+  contextReferenceInsertionPoint,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
+import { uuidv4 } from "../../lib/uuid";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
@@ -1468,18 +1473,42 @@ function ThreadDetailBody(
     );
   const handleCiteAssistantText = (citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
-    const target = captureComposerDraftInsertion(props.composerDraftKey);
-    const prefix = target.start > 0 && !/\s/.test(target.text[target.start - 1]!) ? " " : "";
-    const value = `${prefix}${serializeAssistantCitation(citation)} `;
-    const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
-    if (!assistantCitationDraftWithinLimit(text)) {
+    let target = captureComposerDraftInsertion(props.composerDraftKey);
+    let lead = "";
+    if (target.start === target.end) {
+      const point = contextReferenceInsertionPoint(target.text, target.start);
+      target = { ...target, start: point.offset, end: point.offset };
+      if (point.leadingNewline) lead = "\n";
+    }
+    const record = messageCitationContextRecord(uuidv4(), citation);
+    const reference = lead + formatComposerContextReference(record);
+    const text = `${target.text.slice(0, target.start)} ${reference} ${target.text.slice(target.end)}`;
+    const records = [
+      ...(getComposerDraftSnapshot(props.composerDraftKey).context?.records ?? []),
+      record,
+    ];
+    const serverReadsCitations =
+      props.serverConfig?.environment.capabilities.citationContext === true;
+    if (!assistantCitationDraftWithinLimit(text, records, serverReadsCitations)) {
       Dialog.alert(
         gt`Could not add quote`,
         gt`This quote would make the message too long to send. Shorten the draft or select less text.`,
       );
       return;
     }
-    insertComposerDraftText(props.composerDraftKey, value, target);
+    if (
+      !insertComposerDraftContext(
+        props.composerDraftKey,
+        { text: reference, context: { version: 1, records: [record] } },
+        target,
+      )
+    ) {
+      Dialog.alert(
+        gt`Could not add quote`,
+        gt`Remove some context from the draft, then cite the text again.`,
+      );
+      return;
+    }
     composerEditorRef.current?.focus();
   };
 

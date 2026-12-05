@@ -9061,6 +9061,14 @@
     },
     " tecken."
   ],
+  "b347abf1deedde1c": [
+    "Kommentarer får innehålla högst ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tecken."
+  ],
   "4ba4497d44b69930": "Kunde inte öppna det citerade svaret",
   "9589508432b3f913": "Klicka på citatet för att försöka igen.",
   "6d81f52fa8882a54": "Den citerade texten har ändrats",
@@ -16967,6 +16975,7 @@
   "b9dfc7a0e0eda610": "Öppna stängd flik igen",
   "e18fd44f484b3828": "Förhandsvisning: fokusera URL",
   "12d674360d35e41c": "Förhandsvisning: sök på sidan",
+  "a67adb91d760f9c9": "Fil: Citera markering",
   "1ff0e38c0910f5b9": ["Tråd: hoppa: ", ["n"]],
   "e4578896f73e2944": ["Modellväljare: hoppa: ", ["n"]],
   "c173c8bbc749f2b9": ["Kör skript: ", ["name"]],
@@ -22268,5 +22277,6 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "1e72916316f1e93e": ["Öppna citerad fil: ", ["label"]]
 }

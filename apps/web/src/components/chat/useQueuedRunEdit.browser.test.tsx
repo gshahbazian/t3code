@@ -263,6 +263,7 @@ const savedContent = (prompt: string) => ({
   previewAnnotations: [],
   threadContexts: [],
   environmentContexts: [],
+  citations: [],
 });
 
 const REPLY = responseContextRecord({

@@ -82,10 +82,12 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 ## Quote an assistant response
 
-- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and click **Cite in composer**. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
+- **Web and desktop**: Select text in an assistant message or an expanded proposed plan and click **Cite**. Click the pencil on the chip to add or edit a comment; click the chip to jump back to the source.
 - **Mobile**: Long-press an assistant response or proposed plan, select text, and tap **Cite**. Tap a quote chip to edit its comment, remove it, or jump to the source.
 
 Quoted text and comments count toward the message length limit and are preserved across copy/paste and [stashed prompts](#prompt-stash).
+
+In the file pane (web and desktop), select text and click **Cite**. In rendered Markdown, `Tab` also reaches **Cite**; add an optional comment and the quote lands in the composer as a chip, like a quoted response. Clicking the chip opens the file at the quoted lines. The line numbers are approximate when the selection sits in a block, such as a table or footnotes, but the quoted text is exact. A very long selection is quoted as an excerpt. In the source editor, **Cite** opens a comment on the selected lines instead. To cite from the keyboard there, where `Tab` indents, bind **File: Cite Selection** in **Settings → Keybindings**; it has no default shortcut.
 
 ## Recall a sent prompt
 

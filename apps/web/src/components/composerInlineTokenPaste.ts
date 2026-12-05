@@ -4,6 +4,7 @@ import type {
   ComposerContextRecord,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { inlineCitationText, isCitationContextRecord } from "@t3tools/shared/citationContext";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -77,25 +78,32 @@ export function importPastedComposerText(
     fragment: ComposerContextClipboardFragment,
   ) => ReadonlyMap<string, string>,
 ): string {
-  const rewrittenIds =
-    fragment && fragment.records.length > 0 ? importContextFragment?.(fragment) : null;
-  if (!rewrittenIds || rewrittenIds.size === 0) return pastedText;
+  if (!fragment || fragment.records.length === 0 || !importContextFragment) return pastedText;
+  const rewrittenIds = importContextFragment(fragment);
+  const citations = new Map(
+    fragment.records.filter(isCitationContextRecord).map((record) => [record.contextId, record]),
+  );
+  if (rewrittenIds.size === 0 && citations.size === 0) return pastedText;
   const nextId = (contextId: string) => {
     const id = rewrittenIds.get(contextId);
     return id ? ComposerContextId.make(id) : undefined;
   };
   const text = replaceComposerContextReferences(pastedText, (occurrence) => {
     const contextId = nextId(occurrence.contextId);
-    return contextId
-      ? formatComposerContextReference({
-          ...occurrence,
-          contextId,
-          kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
-        })
-      : occurrence.source;
+    if (contextId) {
+      return formatComposerContextReference({
+        ...occurrence,
+        contextId,
+        kind: occurrence.kind === "element" ? "preview-annotation" : occurrence.kind,
+      });
+    }
+    // An answer to an agent's question refuses quote records, so it carries the quote inline.
+    const citation = citations.get(occurrence.contextId);
+    if (citation) return inlineCitationText(citation);
+    return occurrence.source;
   });
   // A thread the import refused, on a machine this agent cannot read, stays the link it was.
-  return threadLinkContextReferences(text, fragment?.records ?? [], threadTitle, (record) =>
+  return threadLinkContextReferences(text, fragment.records, threadTitle, (record) =>
     nextId(record.contextId),
   ).text;
 }

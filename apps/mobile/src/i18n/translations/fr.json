@@ -6608,6 +6608,9 @@
     ["btw"],
     " pour l’enregistrer."
   ],
+  "e0230f6de01c8d87": "Ce message est trop long pour être envoyé. Raccourcissez-le ou retirez une citation pour l’enregistrer.",
+  "8673299cb93f3067": "Message trop long",
+  "5d251b664d45dfcb": "Ce message est trop long pour être envoyé. Raccourcissez-le ou retirez une citation.",
   "ee73f305272c8fa9": "Impossible d’enregistrer le message en file d’attente",
   "bec1ad1f8e0c8823": "Votre modification est toujours dans la zone de saisie.",
   "38e12614234123c2": "Il a peut-être déjà démarré. Votre modification est toujours dans la zone de saisie.",
@@ -12868,5 +12871,8 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "4a1a8ac1bd977f25": [["path"], ", ligne ", ["line"]],
+  "6aab890ca8f2bc2e": [["path"], ", lignes ", ["start"], "–", ["end"]],
+  "7bc57c2e0b2adf6f": "Retirez du contexte du brouillon, puis citez à nouveau le texte."
 }

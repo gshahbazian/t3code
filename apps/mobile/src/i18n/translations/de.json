@@ -6632,6 +6632,9 @@
     ["btw"],
     ", um sie zu speichern."
   ],
+  "e0230f6de01c8d87": "Diese Nachricht ist zu lang zum Senden. Kürze sie oder entferne ein Zitat, um sie zu speichern.",
+  "8673299cb93f3067": "Nachricht zu lang",
+  "5d251b664d45dfcb": "Diese Nachricht ist zu lang zum Senden. Kürze sie oder entferne ein Zitat.",
   "ee73f305272c8fa9": "Die eingereihte Nachricht konnte nicht gespeichert werden",
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
   "38e12614234123c2": "Sie wurde möglicherweise bereits gestartet. Deine Bearbeitung ist noch im Eingabefeld.",
@@ -12860,5 +12863,8 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "4a1a8ac1bd977f25": [["path"], ", Zeile ", ["line"]],
+  "6aab890ca8f2bc2e": [["path"], ", Zeilen ", ["start"], "–", ["end"]],
+  "7bc57c2e0b2adf6f": "Entferne etwas Kontext aus dem Entwurf und zitiere den Text dann erneut."
 }

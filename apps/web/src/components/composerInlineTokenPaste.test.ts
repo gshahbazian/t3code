@@ -1,10 +1,23 @@
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
-import { type ComposerContextClipboardFragment, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  type ComposerContextClipboardFragment,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import {
+  citationContextRecord,
+  messageCitationContextRecord,
+} from "@t3tools/shared/citationContext";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it } from "vite-plus/test";
 
 import { importPastedComposerText, readPastedComposerClipboard } from "./composerInlineTokenPaste";
@@ -67,6 +80,37 @@ describe("importPastedComposerText", () => {
       importAll([]),
     );
     expect(text).toBe(`${fenced}\n${chip("Thread")}`);
+  });
+
+  it("writes a quote inline where the composer cannot take its record", () => {
+    const citation = {
+      version: 1 as const,
+      ...thread,
+      messageId: MessageId.make("message-1"),
+      text: "the cache is per environment",
+      comment: "why?",
+      start: 0,
+      end: 28,
+      prefix: "",
+      suffix: "",
+    };
+    const quoted = messageCitationContextRecord("cite-1", citation);
+    const bare = citationContextRecord({ id: "cite-2", text: "plain quote" });
+    const fragment: ComposerContextClipboardFragment = {
+      version: 1,
+      source: { environmentId: thread.environmentId },
+      records: [quoted, bare],
+    };
+    const text = importPastedComposerText(
+      clipboard({
+        "text/plain": `A ${formatComposerContextReference(quoted)} B ${formatComposerContextReference(bare)}`,
+        [COMPOSER_CONTEXT_CLIPBOARD_MIME]: encodeComposerContextFragment(fragment)!,
+      }),
+      () => new Map(),
+    );
+    expect(text).toBe(
+      `A ${serializeAssistantCitation(citation)} B \n\n\`\`\`text\nplain quote\n\`\`\`\n\n`,
+    );
   });
 
   it("imports CRLF and CR clipboard text with LF line breaks", () => {

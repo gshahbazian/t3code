@@ -44,7 +44,10 @@ import {
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import { composerContextImportsAtom } from "../../state/use-composer-drafts";
 import { abortComposerDraftOperations } from "../../state/composerDraftOperations";
-import { composerContextSendBlockReason } from "../../lib/composerContext";
+import {
+  assistantCitationDraftWithinLimit,
+  composerContextSendBlockReason,
+} from "../../lib/composerContext";
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
 
 import {
@@ -677,6 +680,19 @@ export function NewTaskDraftScreen(props: {
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
       Dialog.alert(gt`Too much context`, contextBlockReason);
+      return null;
+    }
+    if (
+      !assistantCitationDraftWithinLimit(
+        initialMessageText,
+        draft.context?.records,
+        selectedEnvironmentServerConfig?.environment.capabilities.citationContext === true,
+      )
+    ) {
+      Dialog.alert(
+        gt`Message too long`,
+        gt`This message is too long to send. Shorten it or remove a quote.`,
+      );
       return null;
     }
     const strandedThread = threadContextsOutsideEnvironment({

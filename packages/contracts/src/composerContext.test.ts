@@ -139,6 +139,23 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
       { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
     ],
   },
+  citation: {
+    ...base,
+    kind: "citation",
+    label: "the cache is per environment",
+    text: "the cache is per environment",
+    comment: "Is that still true?",
+    anchor: {
+      kind: "message",
+      environmentId: "environment-1",
+      threadId: "thread-1",
+      messageId: "message-1",
+      start: 10,
+      end: 38,
+      prefix: "Note that ",
+      suffix: ".",
+    },
+  },
 };
 
 describe("ComposerContextRecord", () => {
@@ -198,6 +215,58 @@ describe("ComposerContextRecord", () => {
       true,
     );
     expect(Option.isNone(decodeRecord({ ...knownRecords.mention, path: "" }))).toBe(true);
+  });
+});
+
+describe("CitationContextRecord", () => {
+  const citation = knownRecords.citation;
+  const fileAnchor = {
+    kind: "file",
+    environmentId: "environment-1",
+    projectId: "project-1",
+    workspaceRoot: "/repo/.worktrees/feature",
+    path: "docs/guide.md",
+    lines: { start: 3, end: 9, precision: "approximate" },
+  };
+
+  it("keeps a quote with a file anchor, or with no way back at all", () => {
+    expect(Option.getOrThrow(decodeRecord({ ...citation, anchor: fileAnchor }))).toEqual({
+      ...citation,
+      anchor: fileAnchor,
+    });
+    const { anchor: _anchor, comment: _comment, ...bare } = citation;
+    expect(Option.getOrThrow(decodeRecord({ ...bare, truncated: true }))).toEqual({
+      ...bare,
+      truncated: true,
+    });
+  });
+
+  it("refuses a blank or oversized quote and an inverted range", () => {
+    expect(Option.isNone(decodeRecord({ ...citation, text: "  \n " }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...citation, text: "x".repeat(8_001) }))).toBe(true);
+    expect(Option.isNone(decodeRecord({ ...citation, comment: "x".repeat(8_001) }))).toBe(true);
+    expect(
+      Option.isNone(
+        decodeRecord({
+          ...citation,
+          anchor: { ...fileAnchor, lines: { start: 9, end: 3, precision: "exact" } },
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      Option.isNone(
+        decodeRecord({ ...citation, anchor: { ...(citation.anchor as object), start: 5, end: 5 } }),
+      ),
+    ).toBe(true);
+  });
+
+  it("drops a citation whose anchor is unknown instead of reading it as another kind", () => {
+    expect(
+      decodeContext({
+        version: 1,
+        records: [{ ...citation, anchor: { kind: "terminal", id: "t" } }, knownRecords.skill],
+      }).records.map((record) => record.kind),
+    ).toEqual(["skill"]);
   });
 });
 

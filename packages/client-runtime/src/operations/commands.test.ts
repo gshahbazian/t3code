@@ -40,6 +40,8 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { citationContextRecord } from "@t3tools/shared/citationContext";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
@@ -81,6 +83,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
   readonly projection?: OrchestrationV2ThreadProjection;
   readonly projectionRequests?: ThreadId[];
   readonly advertiseThreadStop?: boolean;
+  readonly advertiseCitationContext?: boolean;
 }) {
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
@@ -129,6 +132,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
         capabilities: {
           repositoryIdentity: true,
           ...(input.advertiseThreadStop === true ? { threadStop: true } : {}),
+          ...(input.advertiseCitationContext === true ? { citationContext: true } : {}),
         },
       },
     } as never),
@@ -263,6 +267,39 @@ describe("V2 environment commands", () => {
           checkpointId,
         },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("converts citations only for a server that cannot read them", () =>
+    Effect.gen(function* () {
+      const quote = citationContextRecord({ id: "quote", text: "**literal**" });
+      const message = {
+        role: "user" as const,
+        text: `See ${formatComposerContextReference(quote)}`,
+        context: { version: 1 as const, records: [quote] },
+        attachments: [],
+      };
+      const sent = [];
+      for (const advertiseCitationContext of [true, false]) {
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({
+          commands,
+          projects: [],
+          advertiseCitationContext,
+        });
+        yield* startThreadTurn({
+          commandId: CommandId.make(`cite-${advertiseCitationContext}`),
+          threadId: v2ThreadId,
+          message: { ...message, messageId: MessageId.make(`cite-${advertiseCitationContext}`) },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          dispatchMode: "start",
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        sent.push(commands[0]);
+      }
+      expect(sent[0]).toMatchObject({ text: message.text, context: message.context });
+      expect(sent[1]).toMatchObject({ text: "See \n\n```text\n**literal**\n```\n\n" });
+      expect(sent[1]).not.toHaveProperty("context");
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

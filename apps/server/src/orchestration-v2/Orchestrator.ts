@@ -91,7 +91,7 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { providerInputLength } from "@t3tools/shared/composerContextReferences";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   contextBoundaryOrdinal,
@@ -6769,9 +6769,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         OrchestrationV2Command,
         { readonly type: "message.dispatch" | "queued-message.promote-to-steer" }
       >,
-      text: string,
+      message: Pick<OrchestrationV2ConversationMessage, "text" | "context">,
     ) {
-      const length = expandAssistantCitationsForProvider(text).length;
+      const length = providerInputLength({
+        text: message.text,
+        records: message.context?.records ?? [],
+      });
       if (length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
         return yield* new OrchestratorCommandRejectedError({
           commandId: command.commandId,
@@ -6789,7 +6792,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     message: Pick<OrchestrationV2ConversationMessage, "text" | "attachments" | "context">,
   ) {
-    yield* ensureWithinTurnInputLimit(command, message.text);
+    yield* ensureWithinTurnInputLimit(command, message);
     if (isNativeMaintenanceCommand(message)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -7662,7 +7665,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    yield* ensureWithinTurnInputLimit(command, command.text);
+    yield* ensureWithinTurnInputLimit(command, command);
     const keepRunIds = [
       command.manualContinuationOfRunId,
       command.restartContinuationOfRunId,

@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { serverInputLength } from "@t3tools/shared/citationContext";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
@@ -11,7 +12,6 @@ import { m } from "../i18n/messages";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
-  expandAssistantCitationsForProvider,
 } from "@t3tools/shared/assistantCitations";
 import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -45,10 +45,14 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 const isMessageContext = Schema.is(OrchestrationMessageContext);
 const decodeMessageContext = Schema.decodeUnknownOption(OrchestrationMessageContext);
 
-export function assistantCitationDraftWithinLimit(text: string): boolean {
+/** Whether a draft with quotes still fits the provider's input once the server expands them. */
+export function assistantCitationDraftWithinLimit(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord> = [],
+  serverReadsCitations = false,
+): boolean {
   return (
-    text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS &&
-    expandAssistantCitationsForProvider(text).length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+    serverInputLength({ text, records }, serverReadsCitations) <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
   );
 }
 

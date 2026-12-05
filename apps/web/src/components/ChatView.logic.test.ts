@@ -1357,6 +1357,7 @@ describe("snapshotComposerSend", () => {
       reviewComments: [],
       threadContexts: [],
       environmentContexts: [],
+      citations: [],
       replyTo: null,
     });
 
@@ -1393,6 +1394,7 @@ describe("snapshotComposerSend", () => {
       reviewComments: [],
       threadContexts: [],
       environmentContexts: [],
+      citations: [],
       replyTo,
     });
 

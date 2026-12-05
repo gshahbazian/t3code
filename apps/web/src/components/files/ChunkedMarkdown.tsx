@@ -227,7 +227,7 @@ export function ChunkedMarkdown(props: {
         renderItem={({ item }) => {
           if (item.kind === "footnotes") {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-markdown-footnotes="">
                 <FileMarkdownPreview
                   text={item.section.text}
                   cwd={props.cwd}
@@ -251,7 +251,7 @@ export function ChunkedMarkdown(props: {
           }
           if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
             return (
-              <div className="pb-5">
+              <div className="pb-5" data-markdown-chunk={item.index}>
                 {/* One block this long (a huge fence or HTML block) is too slow to parse. */}
                 <pre className="mx-auto max-w-4xl overflow-x-auto px-6 font-mono text-xs whitespace-pre">
                   {item.chunk.text}
@@ -272,7 +272,7 @@ export function ChunkedMarkdown(props: {
                 ? CHUNK_FOOTNOTES_OMIT
                 : undefined;
           return (
-            <div className="pb-5">
+            <div className="pb-5" data-markdown-chunk={item.index}>
               <FileMarkdownPreview
                 text={prepared.text}
                 cwd={props.cwd}

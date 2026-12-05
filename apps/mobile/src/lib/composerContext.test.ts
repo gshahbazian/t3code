@@ -11,6 +11,10 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
+  citationContextRecord,
+  messageCitationContextRecord,
+} from "@t3tools/shared/citationContext";
+import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -222,15 +226,42 @@ describe("mobile composer context", () => {
         suffix: "",
       });
     expect(assistantCitationDraftWithinLimit(`Explain ${quote("short quote")}`)).toBe(true);
-    expect(
-      assistantCitationDraftWithinLimit(
-        `${quote("日".repeat(8_000))} ${quote("語".repeat(8_000))}`,
-      ),
-    ).toBe(false);
+    const encodedOverflow = `${quote("日".repeat(8_000))} ${quote("語".repeat(8_000))}`;
+    expect(assistantCitationDraftWithinLimit(encodedOverflow, [], true)).toBe(false);
+    // An older server measures only the expanded quotes.
+    expect(assistantCitationDraftWithinLimit(encodedOverflow)).toBe(true);
     const short = quote("x");
     const expandedOverflow = "a".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - short.length) + short;
     expect(expandedOverflow.length).toBe(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
     expect(assistantCitationDraftWithinLimit(expandedOverflow)).toBe(false);
+  });
+
+  it("counts a quote record's expansion against the input limit", () => {
+    const record = citationContextRecord({ id: "q", text: "q".repeat(8_000) });
+    const reference = formatComposerContextReference(record);
+    const text = `${"a".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 8_000)} ${reference}`;
+    expect(assistantCitationDraftWithinLimit(text)).toBe(true);
+    expect(assistantCitationDraftWithinLimit(text, [record])).toBe(false);
+  });
+
+  it("measures a quote as an older server will after the send converts it", () => {
+    // The older server's citation is JSON, which escapes every quote mark and newline.
+    const quote = '"\n'.repeat(4_000);
+    const record = messageCitationContextRecord("q", {
+      version: 1,
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("message"),
+      text: quote,
+      start: 0,
+      end: quote.length,
+      prefix: "",
+      suffix: "",
+    });
+    const reference = formatComposerContextReference(record);
+    const text = `${"a".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 9_000)} ${reference}`;
+    expect(assistantCitationDraftWithinLimit(text, [record], true)).toBe(true);
+    expect(assistantCitationDraftWithinLimit(text, [record], false)).toBe(false);
   });
 
   it("keeps exact source positions and repeated references alongside existing native tokens", () => {

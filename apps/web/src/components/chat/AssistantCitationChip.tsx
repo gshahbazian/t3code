@@ -1,12 +1,22 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import type {
+  AssistantCitation,
+  CitationContextRecord,
+  EnvironmentId,
+  ResponseContextRecord,
+} from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import {
+  assistantCitationFromRecord,
+  citationDisplayLabel,
+  citationPreview,
+} from "@t3tools/shared/citationContext";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { PencilIcon, QuoteIcon } from "lucide-react";
+import { FileTextIcon, PencilIcon, QuoteIcon } from "lucide-react";
 import {
   useEffect,
   useEffectEvent,
@@ -36,14 +46,14 @@ import { observeAssistantCitationCommentSource } from "./AssistantCitationSource
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
 
-function useCitationSourceLinkProps(citation: AssistantCitation) {
+function useCitationSourceLinkProps(citation: AssistantCitation, copyMarkdown?: string) {
   const navigate = useNavigate();
   const sourceThread = useQuietThreadShell(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
   return {
     ...assistantCitationRoute(citation, sourceThread),
-    "data-markdown-copy": serializeAssistantCitation(citation),
+    "data-markdown-copy": copyMarkdown ?? serializeAssistantCitation(citation),
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
@@ -62,6 +72,7 @@ const flat = (text: string) => text.replace(/\s+/g, " ");
  */
 function ResponseCard({
   citation,
+  sourceCopyMarkdown,
   copyMarkdown,
   cardCopyMarkdown = copyMarkdown,
   label,
@@ -72,6 +83,7 @@ function ResponseCard({
   trailing,
 }: {
   citation: AssistantCitation;
+  sourceCopyMarkdown?: string | undefined;
   copyMarkdown: string;
   cardCopyMarkdown?: string;
   label: string;
@@ -81,7 +93,7 @@ function ResponseCard({
   leading: boolean;
   trailing: boolean;
 }) {
-  const linkProps = useCitationSourceLinkProps(citation);
+  const linkProps = useCitationSourceLinkProps(citation, sourceCopyMarkdown);
   return (
     // One copy boundary for the card and its comment, so a copied card carries the comment once.
     <span
@@ -127,7 +139,6 @@ export function AssistantCitationEmbed({
   trailing: boolean;
 }) {
   const gt = useGT();
-  const wholeResponse = citation.prefix === "" && citation.suffix === "";
   const { comment, ...quoted } = citation;
   return (
     <ResponseCard
@@ -138,21 +149,108 @@ export function AssistantCitationEmbed({
       comment={comment}
       leading={leading}
       trailing={trailing}
-      preview={
-        wholeResponse ? (
-          flat(citation.text)
-        ) : (
-          <>
-            {citation.prefix ? `…${flat(citation.prefix)}` : null}
-            <mark className="rounded-sm bg-foreground/12 px-0.5 text-foreground">
-              {flat(citation.text)}
-            </mark>
-            {citation.suffix ? `${flat(citation.suffix)}…` : null}
-          </>
-        )
-      }
+      preview={<QuotedPreview citation={citation} />}
     />
   );
+}
+
+function QuotedPreview({ citation }: { citation: AssistantCitation }) {
+  if (citation.prefix === "" && citation.suffix === "") return flat(citation.text);
+  return (
+    <>
+      {citation.prefix && `…${flat(citation.prefix)}`}
+      <mark className="rounded-sm bg-foreground/12 px-0.5 text-foreground">
+        {flat(citation.text)}
+      </mark>
+      {citation.suffix && `${flat(citation.suffix)}…`}
+    </>
+  );
+}
+
+/** A quote a sent message carries, as a card that leads back to its source when it can. */
+export function CitationRecordCard({
+  record,
+  copyMarkdown,
+  leading,
+  trailing,
+  onOpenFile,
+}: {
+  record: CitationContextRecord;
+  copyMarkdown: string;
+  leading: boolean;
+  trailing: boolean;
+  onOpenFile: (() => void) | null;
+}) {
+  const gt = useGT();
+  const citation = assistantCitationFromRecord(record);
+  if (citation) {
+    return (
+      <ResponseCard
+        citation={citation}
+        sourceCopyMarkdown={copyMarkdown}
+        copyMarkdown={copyMarkdown}
+        label={gt`Go to quoted response: ${{ label: citationPreview(record.text) }}`}
+        comment={record.comment}
+        leading={leading}
+        trailing={trailing}
+        preview={<QuotedPreview citation={citation} />}
+      />
+    );
+  }
+  const anchor = record.anchor?.kind === "file" ? record.anchor : null;
+  const cardClassName =
+    "block w-full min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground wrap-break-word dark:bg-black/35";
+  const body = (
+    <>
+      {anchor && (
+        <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+          {citationFileSourceLabel(anchor)}
+        </span>
+      )}
+      <span className="line-clamp-2" dir={textDirection(record.text)}>
+        {flat(record.text)}
+      </span>
+    </>
+  );
+  return (
+    <span
+      data-markdown-copy={copyMarkdown}
+      className={cn("block", !leading && "mt-[0.65rem]", !trailing && "mb-[0.65rem]")}
+    >
+      {onOpenFile ? (
+        <button
+          type="button"
+          data-thread-find-ignore
+          aria-label={gt`Open quoted file: ${{ label: citationPreview(record.text) }}`}
+          className={cn(
+            cardClassName,
+            "cursor-pointer hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:hover:bg-black/50",
+          )}
+          onClick={onOpenFile}
+        >
+          {body}
+        </button>
+      ) : (
+        <span data-thread-find-ignore className={cardClassName}>
+          {body}
+        </span>
+      )}
+      {record.comment && (
+        <span className="mt-1.5 block whitespace-pre-wrap" dir={textDirection(record.comment)}>
+          {record.comment}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function citationFileSourceLabel(
+  anchor: Extract<CitationContextRecord["anchor"], { kind: "file" }>,
+) {
+  const lines = anchor.lines;
+  if (!lines) return anchor.path;
+  if (lines.start === lines.end) return `${anchor.path}:${lines.start}`;
+  return `${anchor.path}:${lines.start}-${lines.end}`;
 }
 
 /** The response a message replies to: its subagents, when it had any, and how it starts. */
@@ -181,25 +279,183 @@ export function ResponseReplyCard({
   );
 }
 
+export type CitationCommentEditorProps = {
+  open: boolean;
+  sourceAnchor?: AssistantCitationSourceAnchor | undefined;
+  onOpenChange: (open: boolean) => void;
+  onCancel?: () => void;
+  onSave: (comment: string) => boolean;
+  onSaveAndSend?: (comment: string) => boolean;
+  onDraftChange?: (comment: string) => void;
+  onRestoreFocus?: () => void;
+};
+
+const SOURCE_CLASS_NAME =
+  "inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm";
+
 /** The citation chip in the composer, with its comment editor. */
 export function AssistantCitationChip({
   citation,
   commentEditor,
 }: {
   citation: AssistantCitation;
-  commentEditor?: {
-    open: boolean;
-    sourceAnchor?: AssistantCitationSourceAnchor | undefined;
-    onOpenChange: (open: boolean) => void;
-    onCancel?: () => void;
-    onSave: (comment: string) => boolean;
-    onSaveAndSend?: (comment: string) => boolean;
-    onDraftChange?: (comment: string) => void;
-    onRestoreFocus?: () => void;
-  };
+  commentEditor?: CitationCommentEditorProps;
 }) {
   const gt = useGT();
   const sourceLinkProps = useCitationSourceLinkProps(citation);
+  const label = assistantCitationLabel(citation);
+  const copyMarkdown = serializeAssistantCitation(citation);
+  return (
+    <CitationChipView
+      source={
+        <Link
+          {...sourceLinkProps}
+          className={SOURCE_CLASS_NAME}
+          aria-label={gt`View cited assistant text: ${{ label }}`}
+        >
+          <QuoteIcon aria-hidden="true" />
+          <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
+            {label}
+          </ContextChipLabel>
+        </Link>
+      }
+      comment={citation.comment}
+      copyMarkdown={copyMarkdown}
+      editorKey={copyMarkdown}
+      speechOwner={{
+        environmentId: citation.environmentId,
+        key: JSON.stringify([citation.threadId, citation.messageId, citation.start, citation.end]),
+      }}
+      observedCitation={citation}
+      commentEditor={commentEditor}
+    />
+  );
+}
+
+/** The chip of a `citation` record in the composer, with its comment editor. */
+export function CitationRecordChip({
+  record,
+  copyMarkdown,
+  environmentId,
+  onOpenFile,
+  commentEditor,
+}: {
+  record: CitationContextRecord;
+  copyMarkdown: string;
+  environmentId: EnvironmentId | null;
+  onOpenFile: (() => void) | null;
+  commentEditor?: CitationCommentEditorProps | undefined;
+}) {
+  const citation = assistantCitationFromRecord(record);
+  const speechEnvironmentId = record.anchor?.environmentId ?? environmentId;
+  const shared = {
+    comment: record.comment,
+    copyMarkdown,
+    editorKey: `${record.contextId}:${record.comment ?? ""}`,
+    observedCitation: citation,
+    commentEditor,
+    speechOwner: { environmentId: speechEnvironmentId, key: record.contextId },
+  };
+  if (citation) {
+    return (
+      <CitationChipView
+        {...shared}
+        source={
+          <MessageCitationSource
+            citation={citation}
+            copyMarkdown={copyMarkdown}
+            label={citationDisplayLabel(record)}
+          />
+        }
+      />
+    );
+  }
+  return (
+    <CitationChipView
+      {...shared}
+      source={<FileCitationSource record={record} onOpenFile={onOpenFile} />}
+    />
+  );
+}
+
+function MessageCitationSource({
+  citation,
+  copyMarkdown,
+  label,
+}: {
+  citation: AssistantCitation;
+  copyMarkdown: string;
+  label: string;
+}) {
+  const gt = useGT();
+  const sourceLinkProps = useCitationSourceLinkProps(citation, copyMarkdown);
+  return (
+    <Link
+      {...sourceLinkProps}
+      className={SOURCE_CLASS_NAME}
+      aria-label={gt`View cited assistant text: ${{ label }}`}
+    >
+      <QuoteIcon aria-hidden="true" />
+      <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
+        {label}
+      </ContextChipLabel>
+    </Link>
+  );
+}
+
+function FileCitationSource({
+  record,
+  onOpenFile,
+}: {
+  record: CitationContextRecord;
+  onOpenFile: (() => void) | null;
+}) {
+  const gt = useGT();
+  const label = citationDisplayLabel(record);
+  const Icon = record.anchor?.kind === "file" ? FileTextIcon : QuoteIcon;
+  const content = (
+    <>
+      <Icon aria-hidden="true" />
+      <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
+        {label}
+      </ContextChipLabel>
+    </>
+  );
+  if (!onOpenFile) {
+    return <span className={SOURCE_CLASS_NAME}>{content}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className={cn(SOURCE_CLASS_NAME, "cursor-pointer")}
+      aria-label={gt`Open quoted file: ${{ label }}`}
+      onClick={onOpenFile}
+    >
+      {content}
+    </button>
+  );
+}
+
+function CitationChipView({
+  source,
+  comment,
+  copyMarkdown,
+  editorKey,
+  speechOwner,
+  observedCitation,
+  commentEditor,
+}: {
+  source: ReactNode;
+  comment: string | undefined;
+  copyMarkdown: string;
+  editorKey: string;
+  speechOwner: { environmentId: EnvironmentId | null; key: string };
+  /** The assistant text this quotes, watched while its comment is edited beside it. */
+  observedCitation: AssistantCitation | null;
+  commentEditor?: CitationCommentEditorProps | undefined;
+}) {
+  const gt = useGT();
+  const speechEnvironmentId = speechOwner.environmentId;
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
   const draftCommentRef = useRef<string | null>(null);
@@ -218,7 +474,7 @@ export function AssistantCitationChip({
     const dismissal = resolveAssistantCitationCommentDismissal({
       reason,
       draft: draftCommentRef.current,
-      savedComment: citation.comment,
+      savedComment: comment,
     });
     if (dismissal.kind === "commit") return commentEditor?.onSave(dismissal.comment) ?? true;
     return dismissal.kind !== "keep-open";
@@ -239,15 +495,15 @@ export function AssistantCitationChip({
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes the cited DOM source while the comment editor is open and reacts when it disappears
   useEffect(() => {
-    if (!commentOpen || sourceAnchor === unavailableSourceAnchor) return;
-    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, citation);
+    if (!commentOpen || !observedCitation || sourceAnchor === unavailableSourceAnchor) return;
+    const anchor = sourceAnchor ?? findAssistantCitationSourceAnchor(document, observedCitation);
     if (!anchor) return;
     return observeAssistantCitationCommentSource({
       anchor,
-      citation,
+      citation: observedCitation,
       onUnavailable: onSourceUnavailable,
     });
-  }, [citation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
+  }, [observedCitation, commentOpen, sourceAnchor, unavailableSourceAnchor]);
   const popupAnchor = activeSourceAnchor
     ? {
         contextElement: activeSourceAnchor.source,
@@ -265,28 +521,15 @@ export function AssistantCitationChip({
         },
       }
     : undefined;
-  const label = assistantCitationLabel(citation);
-  const composerSourceLink = (
-    <Link
-      {...sourceLinkProps}
-      className="inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
-      aria-label={gt`View cited assistant text: ${{ label }}`}
-    >
-      <QuoteIcon aria-hidden="true" />
-      <ContextChipLabel className="max-w-[16em]" dir={textDirection(label)}>
-        {label}
-      </ContextChipLabel>
-    </Link>
-  );
   return (
     <ContextChip
       kind="citation"
       contentEditable={false}
       data-assistant-citation-chip="true"
-      data-markdown-copy={serializeAssistantCitation(citation)}
+      data-markdown-copy={copyMarkdown}
     >
-      {composerSourceLink}
-      {commentEditor ? (
+      {source}
+      {commentEditor && speechEnvironmentId && (
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
@@ -298,13 +541,13 @@ export function AssistantCitationChip({
           }}
         >
           <PopoverTrigger
-            aria-label={citation.comment ? gt`Edit citation comment` : gt`Add comment to citation`}
+            aria-label={comment ? gt`Edit citation comment` : gt`Add comment to citation`}
             data-citation-comment-trigger="true"
             render={<ContextChipAction />}
           >
             <PencilIcon aria-hidden="true" />
           </PopoverTrigger>
-          {commentEditor.open ? (
+          {commentEditor.open && (
             <PopoverPopup
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
@@ -343,8 +586,9 @@ export function AssistantCitationChip({
               onPointerDown={(event) => event.stopPropagation()}
             >
               <AssistantCitationCommentEditor
-                key={serializeAssistantCitation(citation)}
-                citation={citation}
+                key={editorKey}
+                initialComment={comment}
+                speechOwner={{ environmentId: speechEnvironmentId, key: speechOwner.key }}
                 inputRef={commentInputRef}
                 dictationRef={dictationRef}
                 onVoiceSetupOpenChange={setVoiceSetupOpen}
@@ -375,9 +619,9 @@ export function AssistantCitationChip({
                 }}
               />
             </PopoverPopup>
-          ) : null}
+          )}
         </Popover>
-      ) : null}
+      )}
     </ContextChip>
   );
 }

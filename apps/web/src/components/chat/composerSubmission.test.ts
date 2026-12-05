@@ -9,6 +9,11 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import { messageCitationContextRecord } from "@t3tools/shared/citationContext";
+import {
+  formatComposerContextReference,
+  providerInputLength,
+} from "@t3tools/shared/composerContextReferences";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
@@ -138,7 +143,7 @@ describe("submitComposerDraft", () => {
     },
   );
 
-  it("keeps the encoded-message limit when citation expansion is shorter", () => {
+  it("keeps the encoded-message limit only for a server that reads citations", () => {
     const citation = serializeAssistantCitation({
       ...assistantCitation,
       text: "é".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
@@ -155,6 +160,7 @@ describe("submitComposerDraft", () => {
     const result = submitComposerDraft({
       prompt: draft,
       submissionTarget: "provider-turn",
+      serverReadsCitations: true,
       event: undefined,
       onSend,
     });
@@ -165,6 +171,15 @@ describe("submitComposerDraft", () => {
       didDispatch: false,
     });
     expect(onSend).not.toHaveBeenCalled();
+    // An older server measures only the expanded quote.
+    expect(
+      submitComposerDraft({
+        prompt: draft,
+        submissionTarget: "provider-turn",
+        event: undefined,
+        onSend,
+      }),
+    ).toEqual({ validationMessage: null, didDispatch: true });
   });
 
   it("sends canonical citations when expanded input fits exactly after trimming", () => {
@@ -187,6 +202,31 @@ describe("submitComposerDraft", () => {
     expect(dispatchedDrafts).toEqual([draft]);
     expect(dispatchedDrafts[0]).toContain(citation);
     expect(dispatchedDrafts[0]).not.toContain("<assistant_citations>");
+  });
+
+  it("measures a quote as an older server will after the send converts it", () => {
+    // The older server's citation is JSON, which escapes every quote mark and newline.
+    const quote = '"\n'.repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH / 2);
+    const record = messageCitationContextRecord("cite-1", {
+      ...assistantCitation,
+      text: quote,
+      end: quote.length,
+    });
+    const chip = formatComposerContextReference(record);
+    const fits = providerInputLength({ text: chip, records: [record] });
+    const prompt = `${"x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - fits)}${chip}`;
+    const submit = (serverReadsCitations: boolean) =>
+      submitComposerDraft({
+        prompt,
+        submissionTarget: "provider-turn",
+        citations: [record],
+        serverReadsCitations,
+        event: undefined,
+        onSend: () => {},
+      });
+
+    expect(submit(true)).toEqual({ validationMessage: null, didDispatch: true });
+    expect(submit(false).didDispatch).toBe(false);
   });
 
   it("does not apply citation-expanded prompt limits to pending user input answers", () => {

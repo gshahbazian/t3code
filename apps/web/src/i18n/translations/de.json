@@ -9194,6 +9194,14 @@
     },
     " Zeichen enthalten."
   ],
+  "b347abf1deedde1c": [
+    "Kommentare können bis zu ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " Zeichen enthalten."
+  ],
   "4ba4497d44b69930": "Die zitierte Antwort konnte nicht geöffnet werden",
   "9589508432b3f913": "Klicke auf das Zitat, um es erneut zu versuchen.",
   "6d81f52fa8882a54": "Der zitierte Text hat sich geändert",
@@ -17145,6 +17153,7 @@
   "b9dfc7a0e0eda610": "Geschlossenen Tab wieder öffnen",
   "e18fd44f484b3828": "Vorschau: URL fokussieren",
   "12d674360d35e41c": "Vorschau: Auf Seite suchen",
+  "a67adb91d760f9c9": "Datei: Auswahl zitieren",
   "1ff0e38c0910f5b9": ["Thread: Springen: ", ["n"]],
   "e4578896f73e2944": ["Modellauswahl: Springen: ", ["n"]],
   "c173c8bbc749f2b9": ["Skript ausführen: ", ["name"]],
@@ -22496,5 +22505,6 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "1e72916316f1e93e": ["Zitierte Datei öffnen: ", ["label"]]
 }

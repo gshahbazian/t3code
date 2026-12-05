@@ -27,7 +27,11 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { citationContextRecord } from "@t3tools/shared/citationContext";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -2950,6 +2954,24 @@ it.effect.each(["auto", "deferred", "promote-edited"] as const)(
           assert.deepEqual(interrupted, []);
           assert.lengthOf(started, 1);
           if (delivery === "auto") {
+            // A citation's quote does reach the provider, so it counts.
+            const quote = citationContextRecord({ id: "quote", text: "q".repeat(8_000) });
+            const quoteError = yield* orchestrator
+              .dispatch({
+                type: "message.dispatch",
+                commandId: CommandId.make("oversized-citation"),
+                threadId,
+                messageId: MessageId.make("oversized-citation"),
+                text: `${"x".repeat(113_000)} ${formatComposerContextReference(quote)}`,
+                context: { version: 1, records: [quote] },
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+                deliveryIntent: "auto",
+                createdBy: "user",
+                creationSource: "mobile",
+              })
+              .pipe(Effect.flip);
+            assert.instanceOf(quoteError, Orchestrator.OrchestratorCommandRejectedError);
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make("large-context-steer"),

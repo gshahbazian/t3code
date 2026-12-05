@@ -51,6 +51,7 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import {
+  assistantCitationDraftWithinLimit,
   composerContextSendBlockReason,
   reidentifyComposerContext,
   serializeComposerMessageForServer,
@@ -537,6 +538,14 @@ export function useThreadComposerState(input: {
       );
       return;
     }
+    const serverReadsCitations = serverConfig?.environment.capabilities.citationContext === true;
+    if (!assistantCitationDraftWithinLimit(text, draft.context?.records, serverReadsCitations)) {
+      Dialog.alert(
+        m(msg("Queued message not updated")),
+        m(msg("This message is too long to send. Shorten it or remove a quote to save it.")),
+      );
+      return;
+    }
     const finishSave = startQueuedRunEditSave(threadKey);
     if (finishSave === null) return;
     savingQueuedEditRef.current = true;
@@ -689,6 +698,14 @@ export function useThreadComposerState(input: {
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
       Dialog.alert(m(msg("Too much context")), contextBlockReason);
+      return null;
+    }
+    const serverReadsCitations = serverConfig?.environment.capabilities.citationContext === true;
+    if (!assistantCitationDraftWithinLimit(text, draft.context?.records, serverReadsCitations)) {
+      Dialog.alert(
+        m(msg("Message too long")),
+        m(msg("This message is too long to send. Shorten it or remove a quote.")),
+      );
       return null;
     }
 

@@ -35,6 +35,8 @@ export function installFileEditorDismissal({
 }: FileEditorDismissalOptions): () => void {
   const handlePointerDown = (event: PointerEvent) => {
     if (isBlocked() || event.composedPath().includes(root)) return;
+    // The Cite button reads the editor's selection when it is pressed.
+    if (event.target instanceof Element && event.target.closest("[data-selection-cite]")) return;
     dismissFileEditorInteraction({ root, editor, onDismiss });
   };
   const handleKeyDown = (event: KeyboardEvent) => {

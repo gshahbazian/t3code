@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { GITHUB_ALERT_MARKER } from "./markdownGithubAlerts.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
@@ -1714,6 +1715,115 @@ function splitMarkdownBlocks(
   return footnotes
     ? { chunks, definitions: definitions.join("\n"), footnotes }
     : { chunks, definitions: definitions.join("\n") };
+}
+
+export interface MarkdownSourceRange {
+  /** UTF-16 source offsets; `end` is exclusive. */
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface MarkdownBlock extends MarkdownSourceRange {
+  /** The mdast node type, such as `paragraph`, `list`, or `definition`. */
+  readonly type: string;
+  /** A heading's level. */
+  readonly depth?: number;
+  /** Whether a list is numbered. */
+  readonly ordered?: boolean;
+  /** Whether a block quote is a GitHub alert, which renders as a note instead. */
+  readonly alert?: boolean;
+  /** The blocks inside a list, list item, or block quote. */
+  readonly children: readonly MarkdownBlock[];
+}
+
+export interface MarkdownSourceMap {
+  readonly blocks: readonly MarkdownBlock[];
+  /** Raw HTML that can wrap or swallow the blocks Words renders after it. */
+  readonly hasHtml: boolean;
+  /** From the first footnote definition's start to the last one's end, wherever they sit. */
+  readonly footnoteDefinitions: MarkdownSourceRange | null;
+}
+
+const CONTAINER_BLOCKS = new Set(["list", "listItem", "blockquote"]);
+// Parents whose raw HTML is a block of its own rather than part of a line of text.
+const BLOCK_HTML_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
+// A void tag or comment within text renders in place; any other raw HTML can open an element
+// that wraps what follows.
+const IN_PLACE_HTML = /^(?:<(?:br|wbr|img)\b[^<>]*>|<!--[\s\S]*?-->)$/i;
+
+const restructures = (html: MdastNode, parent: MdastNode) =>
+  BLOCK_HTML_PARENTS.has(parent.type) || !IN_PLACE_HTML.test(html.value ?? "");
+
+interface MdastNode {
+  readonly type: string;
+  readonly position?: { start: { offset?: number }; end: { offset?: number } } | undefined;
+  readonly children?: readonly MdastNode[];
+  readonly depth?: number;
+  readonly ordered?: boolean | null;
+  readonly value?: string;
+}
+
+function sourceRange(node: MdastNode, shift: number): MarkdownSourceRange | null {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return null;
+  return { start: start + shift, end: end + shift };
+}
+
+function isGithubAlert(node: MdastNode): boolean {
+  if (node.type !== "blockquote") return false;
+  const paragraph = node.children?.[0];
+  if (paragraph?.type !== "paragraph") return false;
+  const first = paragraph.children?.[0];
+  return first?.type === "text" && GITHUB_ALERT_MARKER.test(first.value ?? "");
+}
+
+function sourceBlocks(nodes: readonly MdastNode[], shift: number): MarkdownBlock[] {
+  return nodes.flatMap((node) => {
+    const at = sourceRange(node, shift);
+    if (!at) return [];
+    const children = CONTAINER_BLOCKS.has(node.type)
+      ? sourceBlocks(node.children ?? [], shift)
+      : [];
+    const block = { type: node.type, ...at, children };
+    if (node.type === "heading") return [{ ...block, depth: node.depth }];
+    if (node.type === "list") return [{ ...block, ordered: node.ordered === true }];
+    if (isGithubAlert(node)) return [{ ...block, alert: true }];
+    return [block];
+  });
+}
+
+/**
+ * The blocks of `text` as CommonMark with GFM reads them, with their source ranges. Throws on
+ * input nested too deep for the parser.
+ */
+export function markdownSourceMap(text: string): MarkdownSourceMap {
+  // Offsets from the parser leave out a leading BOM.
+  const shift = text.startsWith("\uFEFF") ? 1 : 0;
+  const root = flowParser.parse(text) as MdastNode;
+  const blocks = sourceBlocks(root.children ?? [], shift);
+
+  let hasHtml = false;
+  let definitionsStart = Infinity;
+  let definitionsEnd = -Infinity;
+  const pending: MdastNode[] = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    for (const child of node.children ?? []) {
+      pending.push(child);
+      if (child.type === "html" && restructures(child, node)) hasHtml = true;
+    }
+    if (node.type !== "footnoteDefinition") continue;
+    const at = sourceRange(node, shift);
+    if (!at) continue;
+    definitionsStart = Math.min(definitionsStart, at.start);
+    definitionsEnd = Math.max(definitionsEnd, at.end);
+  }
+  if (definitionsStart >= definitionsEnd) return { blocks, hasHtml, footnoteDefinitions: null };
+  return {
+    blocks,
+    hasHtml,
+    footnoteDefinitions: { start: definitionsStart, end: definitionsEnd },
+  };
 }
 
 export function joinMarkdownChunks(chunks: readonly MarkdownChunk[]): string {

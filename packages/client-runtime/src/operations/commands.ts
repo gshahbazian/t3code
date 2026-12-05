@@ -2,6 +2,10 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
+  citationContextForLegacyServer,
+  isCitationContextRecord,
+} from "@t3tools/shared/citationContext";
+import {
   type ThreadLinkedPullRequest,
   CommandId,
   CheckpointId,
@@ -824,6 +828,17 @@ export const setThreadToolOverrides = Effect.fn("EnvironmentCommands.setThreadTo
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 
+/** Converted at the send, so drafts and queued edits keep citations for a server that reads them. */
+const forServerCitations = Effect.fn("EnvironmentCommands.forServerCitations")(function* (message: {
+  readonly text: string;
+  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+}) {
+  if (!message.context?.records.some(isCitationContextRecord)) return message;
+  const config = yield* getInitialServerConfig();
+  if (config.environment.capabilities.citationContext === true) return message;
+  return citationContextForLegacyServer(message);
+});
+
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
@@ -833,11 +848,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     input.message.messageId,
     input.message.attachments,
   );
-  const context = remapComposerContextAttachments(
-    input.message.context,
-    input.message.attachments,
-    attachments,
-  );
+  const { text, context } = yield* forServerCitations({
+    text: input.message.text,
+    context: remapComposerContextAttachments(
+      input.message.context,
+      input.message.attachments,
+      attachments,
+    ),
+  });
   const resend = input.resendAfterSocketLoss ?? true;
   const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
@@ -885,7 +903,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       workspaceStrategy,
       initialMessage: {
         messageId: input.message.messageId,
-        text: input.message.text,
+        text,
         ...(context ? { context } : {}),
         attachments,
       },
@@ -908,10 +926,10 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
           : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
         text:
           input.manualContinuationOfRunId !== undefined &&
-          input.message.text.trim().length === 0 &&
+          text.trim().length === 0 &&
           attachments.length === 0
             ? MANUAL_CONTINUATION_FALLBACK_TEXT
-            : input.message.text,
+            : text,
         ...(context ? { context } : {}),
         ...(input.message.idleCompaction === undefined
           ? {}
@@ -942,7 +960,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       messageId: input.message.messageId,
-      text: input.message.text,
+      text,
       ...(context ? { context } : {}),
       ...(input.message.idleCompaction === undefined
         ? {}
@@ -1274,23 +1292,22 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     input.edit === undefined
       ? undefined
       : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
+  const { text, context } = yield* forServerCitations({
+    text: input.text,
+    context:
+      input.edit?.context && attachments
+        ? remapComposerContextAttachments(input.edit.context, input.edit.attachments, attachments)
+        : undefined,
+  });
   return yield* dispatch({
     type: "queued-run.edit",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     runId: input.runId,
-    text: input.text,
+    text,
     ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
     ...(attachments === undefined ? {} : { attachments }),
-    ...(input.edit?.context && attachments
-      ? {
-          context: remapComposerContextAttachments(
-            input.edit.context,
-            input.edit.attachments,
-            attachments,
-          ),
-        }
-      : {}),
+    ...(context ? { context } : {}),
   });
 });
 

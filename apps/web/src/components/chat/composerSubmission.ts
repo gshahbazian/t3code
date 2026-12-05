@@ -1,5 +1,5 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
-import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
+import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS, type CitationContextRecord } from "@t3tools/contracts";
+import { serverInputLength } from "@t3tools/shared/citationContext";
 import { msg, plural, part } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
@@ -10,17 +10,20 @@ type ComposerSubmissionInput = {
   prompt: string;
   providerInput?: string;
   submissionTarget: "provider-turn" | "pending-user-input";
+  citations?: ReadonlyArray<CitationContextRecord>;
+  serverReadsCitations?: boolean;
 };
 
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
   resolve: MessageResolver = m,
   locale: string = getActiveLocale(),
+  citations: ReadonlyArray<CitationContextRecord> = [],
+  serverReadsCitations = false,
 ): string | null {
-  const normalizedPrompt = prompt.trim();
-  const inputLength = Math.max(
-    normalizedPrompt.length,
-    expandAssistantCitationsForProvider(normalizedPrompt).length,
+  const inputLength = serverInputLength(
+    { text: prompt.trim(), records: citations },
+    serverReadsCitations,
   );
   const excessCharacters = inputLength - PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
   if (excessCharacters <= 0) return null;
@@ -41,7 +44,13 @@ export function getComposerSubmissionValidationMessage(
   resolve: MessageResolver = m,
 ): string | null {
   return options.submissionTarget === "provider-turn"
-    ? getComposerPromptLengthValidationMessage(options.providerInput ?? options.prompt, resolve)
+    ? getComposerPromptLengthValidationMessage(
+        options.providerInput ?? options.prompt,
+        resolve,
+        getActiveLocale(),
+        options.citations,
+        options.serverReadsCitations,
+      )
     : null;
 }
 

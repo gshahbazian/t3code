@@ -109,6 +109,7 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newWithoutProject",
   "chat.find",
   "editor.openFavorite",
+  "file.citeSelection",
   "usage.cost",
   "usage.tokens",
   "usage.limits",

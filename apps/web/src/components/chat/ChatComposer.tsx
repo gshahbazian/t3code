@@ -38,6 +38,7 @@ import type {
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
+  CitationContextRecord,
   EnvironmentContextRecord,
   ResolvedKeybindingsConfig,
   RuntimeMode,
@@ -169,6 +170,7 @@ import {
   type TerminalContextSelection,
 } from "../../lib/terminalContext";
 import {
+  contextReferenceInsertionPoint,
   formatComposerContextReference,
   threadContextRecord,
   toKindScopedComposerContextId,
@@ -207,12 +209,15 @@ import {
   terminalContextRecord,
   threadContextReference,
   environmentContextRecord,
+  citationContextReference,
   environmentContextReference,
 } from "~/lib/composerContextRecords";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
+import { environmentServerConfigsAtom } from "~/state/server";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -266,6 +271,7 @@ import { m as resolveMessage } from "../../i18n/messages";
 import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
+import { messageCitationContextRecord } from "@t3tools/shared/citationContext";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
@@ -397,6 +403,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
+    citations: CitationContextRecord[];
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -795,6 +802,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerCitations = composerDraft.citations;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -849,7 +857,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )?.attachment;
       if (queuedFile && isQueuedFileAttachment(queuedFile)) onFileOpen(queuedFile);
     },
-    openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
+    openMention: (path: string, line?: number) =>
+      useRightPanelStore.getState().openFile(routeThreadRef, path, line),
+    updateCitation: (record: CitationContextRecord) =>
+      useComposerDraftStore.getState().updateCitationContext(composerDraftTarget, record),
     expandVideo: (fileId: string) => {
       const file = composerFiles.find((candidate) => candidate.id === fileId);
       if (file && isVideoAttachment(file)) {
@@ -890,6 +901,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
+    citations: composerCitations,
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -961,6 +973,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (store) => store.syncPersistedAttachments,
   );
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
+  // Save and send stores a citation comment and sends in the same tick, before a rerender.
+  const liveComposerCitations = () =>
+    getComposerDraft(composerDraftTarget)?.citations ?? composerCitations;
+  // An older server measures quotes after the send converts them to its formats.
+  const serverReadsCitations = () =>
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .citationContext === true;
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
   const navigate = useNavigate();
 
@@ -1267,7 +1286,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations.length +
       composerReviewComments.length +
       composerThreadContexts.length +
-      composerEnvironmentContexts.length,
+      composerEnvironmentContexts.length +
+      composerCitations.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const compactSlashCommandAvailable =
@@ -1463,6 +1483,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const setComposerDraftEnvironmentContexts = useComposerDraftStore(
     (store) => store.setEnvironmentContexts,
   );
+  const addComposerDraftCitation = useComposerDraftStore((store) => store.addCitationContext);
+  const setComposerDraftCitations = useComposerDraftStore((store) => store.setCitationContexts);
   const buildContextClipboardFragment = (contextIds: ReadonlyArray<string>): string | null => {
     const wanted = new Set(contextIds);
     const copiedFiles = new Map<string, File>();
@@ -1480,6 +1502,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerCitations.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -1600,7 +1623,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }
 
   if (composerSubmissionError !== null) {
-    const nextError = getComposerPromptLengthValidationMessage(prompt, m);
+    const nextError = getComposerPromptLengthValidationMessage(
+      prompt,
+      m,
+      undefined,
+      composerCitations,
+      serverReadsCitations(),
+    );
     if (nextError !== composerSubmissionError) {
       setComposerSubmissionError(nextError);
     }
@@ -1879,6 +1908,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       restoredEnvironments.length > 0
     ) {
       setComposerDraftEnvironmentContexts(composerDraftTarget, nextEnvironments);
+    }
+
+    const liveCitationIds = new Set<string>(composerCitations.map((record) => record.contextId));
+    const restoredCitations = [...referenced].flatMap((contextId) => {
+      if (liveCitationIds.has(contextId)) return [];
+      const record = retained.citations.get(contextId);
+      return record ? [record] : [];
+    });
+    const nextCitations = [
+      ...composerCitations.filter((record) => referenced.has(record.contextId)),
+      ...restoredCitations,
+    ];
+    for (const record of composerCitations) {
+      if (!referenced.has(record.contextId)) retained.citations.set(record.contextId, record);
+    }
+    if (nextCitations.length !== composerCitations.length || restoredCitations.length > 0) {
+      setComposerDraftCitations(composerDraftTarget, nextCitations);
     }
 
     for (const comment of composerReviewComments) {
@@ -2449,6 +2495,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
                       environmentContexts: latestDraft.environmentContexts,
+                      citations: latestDraft.citations,
                     }
                   : {}),
                 prompt: transcribedText,
@@ -2509,6 +2556,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const submission = submitComposerDraft({
       prompt: promptRef.current,
       submissionTarget,
+      citations: liveComposerCitations(),
+      serverReadsCitations: serverReadsCitations(),
       event,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
@@ -2618,6 +2667,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setPrompt(savedValue);
   };
   const saveCitationDraftToPromptStable = useStableCallback(saveCitationDraftToPrompt);
+  const saveCitationContextDraft = (record: CitationContextRecord, draftKey: string) => {
+    let target = composerDraftTarget;
+    if (draftKey !== composerDraftTargetKey) {
+      // The editor's layout effect runs before this component's, so the ref still holds the thread being left.
+      target = committedComposerDraftTargetRef.current;
+      if (composerTargetKey(target) !== draftKey) return;
+    }
+    const live = resolveLiveComposerDraftTarget(target);
+    if (live !== null) useComposerDraftStore.getState().updateCitationContext(live, record);
+  };
+  const saveCitationContextDraftStable = useStableCallback(saveCitationContextDraft);
   const compactThreadContext = () => {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -2720,6 +2780,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerDraftPrompt,
       setComposerDraftThreadContexts,
       setComposerDraftEnvironmentContexts,
+      setComposerDraftCitations,
       setComposerCursor,
       setComposerTrigger,
       setComposerHighlightedItemId,
@@ -2883,7 +2944,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
+    composerEnvironmentContexts.length === 0 &&
+    composerCitations.length === 0;
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
@@ -2979,6 +3041,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     position: "cursor" | "end",
     options?: {
       ensureLeadingBoundary?: boolean;
+      outsideCode?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       clipboardPaste?: PastedComposerClipboard;
     },
@@ -2994,22 +3057,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       text = importPastedComposerText(options.clipboardPaste, importContextFragment);
     }
     const prompt = promptRef.current;
-    const cursor = position === "cursor" ? readComposerSnapshot().expandedCursor : prompt.length;
+    const caret = position === "cursor" ? readComposerSnapshot().expandedCursor : prompt.length;
+    const { offset: cursor, leadingNewline } = options?.outsideCode
+      ? contextReferenceInsertionPoint(prompt, caret)
+      : { offset: caret, leadingNewline: false };
     const needsLeadingSpace =
       (options?.ensureLeadingBoundary ?? false) &&
       cursor > 0 &&
       !/\s/.test(prompt[cursor - 1] ?? "");
+    const lead = leadingNewline ? "\n" : needsLeadingSpace ? " " : "";
     const rangeEnd = extendReplacementRangeForTrailingSpace(prompt, cursor, text);
     return applyPromptReplacement(
       cursor,
       rangeEnd,
-      needsLeadingSpace ? ` ${text}` : text,
+      lead + text,
       options?.citationCommentAnchor
         ? {
             citationComment: {
-              start: cursor + (needsLeadingSpace ? 1 : 0),
+              start: cursor + lead.length,
               sourceAnchor: options.citationCommentAnchor,
-              insertedSpaces: { before: needsLeadingSpace, after: rangeEnd === cursor },
+              insertedSpaces: { before: lead === " ", after: rangeEnd === cursor },
             },
             focusEditorAfterReplace: false,
           }
@@ -3289,6 +3356,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   ): boolean =>
     insertComposerText(`${references.map(formatInlineContextReference).join(" ")} `, "cursor", {
       ensureLeadingBoundary: true,
+      outsideCode: true,
     });
   const insertContextReferencesAtCaretStable = useStableCallback(insertContextReferencesAtCaret);
   const setContextInsertionHandler = useComposerDraftStore(
@@ -3585,12 +3653,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text);
       },
-      citeAssistantText: (citation, sourceAnchor) =>
-        insertComposerTextStable(
-          formatAssistantCitationForComposer(citation, citation.comment),
-          "cursor",
-          { ensureLeadingBoundary: true, citationCommentAnchor: sourceAnchor },
-        ),
+      citeAssistantText: (citation, sourceAnchor) => {
+        // An answer is plain text, so it carries the quote inline the way every server reads.
+        if (pendingUserInputs.length > 0) {
+          return insertComposerTextStable(
+            formatAssistantCitationForComposer(citation, citation.comment),
+            "cursor",
+            { ensureLeadingBoundary: true, outsideCode: true, citationCommentAnchor: sourceAnchor },
+          );
+        }
+        const record = messageCitationContextRecord(randomUUID(), citation);
+        const reference = formatInlineContextReference(citationContextReference(record));
+        // The record lands first so the chip never renders without it.
+        addComposerDraftCitation(composerDraftTarget, record, { appendReference: false });
+        if (
+          insertComposerTextStable(`${reference} `, "cursor", {
+            ensureLeadingBoundary: true,
+            outsideCode: true,
+            citationCommentAnchor: sourceAnchor,
+          })
+        ) {
+          return true;
+        }
+        setComposerDraftCitations(
+          composerDraftTarget,
+          (getComposerDraft(composerDraftTarget)?.citations ?? []).filter(
+            (candidate) => candidate.contextId !== record.contextId,
+          ),
+        );
+        return false;
+      },
       replyToResponse: (response) => {
         // An open question owns the composer, and its answer would not carry the reply.
         if (pendingUserInputs.length > 0 || projectSelectionRequired) return false;
@@ -3746,6 +3838,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
+        citations: liveComposerCitations(),
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -3770,6 +3863,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           prompt: promptRef.current,
           providerInput,
           submissionTarget: "provider-turn",
+          citations: liveComposerCitations(),
+          serverReadsCitations: serverReadsCitations(),
         });
         providerInputRejectedRef.current = validationMessage !== null;
         setProviderInputSubmissionError(validationMessage);
@@ -3806,6 +3901,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      composerCitations,
+      addComposerDraftCitation,
+      setComposerDraftCitations,
+      getComposerDraft,
       focusComposer,
       environmentId,
       primaryEnvironmentId,
@@ -4228,6 +4327,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPageScrollRelease={onPageScrollRelease}
                     onCitationSubmitAndSend={submitCitationAndSendStable}
                     onCitationDraftSave={saveCitationDraftToPromptStable}
+                    onCitationContextDraftSave={saveCitationContextDraftStable}
                     onPaste={onComposerPasteStable}
                     placeholder={
                       isComposerApprovalState

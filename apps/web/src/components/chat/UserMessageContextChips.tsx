@@ -25,7 +25,7 @@ import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
-import { ResponseReplyCard } from "./AssistantCitationChip";
+import { CitationRecordCard, ResponseReplyCard } from "./AssistantCitationChip";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
@@ -109,6 +109,35 @@ function UserMessageMentionChip(props: {
         </>
       }
       className="pointer-events-auto"
+    />
+  );
+}
+
+function UserMessageCitationCard(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "citation" }>;
+  copyMarkdown: string;
+  leading: boolean;
+  trailing: boolean;
+}) {
+  const { threadRef, workspaceRoot } = use(TimelineRowCtx);
+  const anchor = props.record.anchor;
+  let onOpenFile: (() => void) | null = null;
+  if (
+    threadRef !== null &&
+    anchor?.kind === "file" &&
+    anchor.environmentId === threadRef.environmentId &&
+    (anchor.workspaceRoot === undefined || anchor.workspaceRoot === workspaceRoot)
+  ) {
+    onOpenFile = () =>
+      useRightPanelStore.getState().openFile(threadRef, anchor.path, anchor.lines?.start);
+  }
+  return (
+    <CitationRecordCard
+      record={props.record}
+      copyMarkdown={props.copyMarkdown}
+      leading={props.leading}
+      trailing={props.trailing}
+      onOpenFile={onOpenFile}
     />
   );
 }
@@ -344,6 +373,21 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
       render: (record, context) =>
         record.kind === "response" ? (
           <ResponseReplyCard
+            record={record}
+            copyMarkdown={context.copyMarkdown}
+            leading={context.reference.leading ?? false}
+            trailing={context.reference.trailing ?? false}
+          />
+        ) : (
+          <UnavailableUserMessageContextChip {...context} />
+        ),
+    },
+    {
+      kind: "citation",
+      canRender: (record) => record.kind === "citation",
+      render: (record, context) =>
+        record.kind === "citation" ? (
+          <UserMessageCitationCard
             record={record}
             copyMarkdown={context.copyMarkdown}
             leading={context.reference.leading ?? false}

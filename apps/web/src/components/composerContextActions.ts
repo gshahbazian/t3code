@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { CitationContextRecord, EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
@@ -8,7 +8,9 @@ export interface ComposerContextActions {
   expandImage: (imageId: string) => void;
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
-  openMention: (path: string) => void;
+  openMention: (path: string, line?: number) => void;
+  /** Replaces a citation in the draft, as editing its comment does. */
+  updateCitation: (record: CitationContextRecord) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
 }
 
@@ -18,5 +20,6 @@ export const ComposerContextActionsContext = createContext<ComposerContextAction
   expandVideo: () => {},
   openFile: () => {},
   openMention: () => {},
+  updateCitation: () => {},
   openPullRequest: () => {},
 });

@@ -1,6 +1,7 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
+  ProjectId,
   ThreadId,
   type ClientSettings,
   ProjectReadFileError,
@@ -199,6 +200,7 @@ import {
 import { I18nProvider } from "~/i18n/I18nProvider";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import FilePreviewPanel from "./FilePreviewPanel";
 import BinaryViewer from "./BinaryViewer";
 import NotebookPreview from "./NotebookPreview";
@@ -210,6 +212,8 @@ import { PreviewPositionKey } from "./previewPosition";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -260,6 +264,10 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  options: {
+    readonly draftTarget?: DraftId;
+    readonly keybindings?: ReturnType<typeof compileResolvedKeybindingsConfig>;
+  } = {},
 ) {
   return (
     <FilePreviewPanel
@@ -268,8 +276,8 @@ function filePreview(
       projectName="Project"
       relativePath={relativePath}
       threadRef={thread}
-      composerDraftTarget={thread}
-      keybindings={[]}
+      composerDraftTarget={options.draftTarget ?? thread}
+      keybindings={options.keybindings ?? []}
       availableEditors={[]}
       openInShortcutEnabled={false}
       revealLine={reveal?.line ?? null}
@@ -894,6 +902,669 @@ describe("rendered Markdown task saves", () => {
         contents: "- [x] Keep the rest of this file\n",
       },
     });
+  });
+});
+
+describe("cite a text selection", () => {
+  // No default: `mod+'` is what a user might bind.
+  const citeKeybindings = compileResolvedKeybindingsConfig([
+    { key: "mod+'", command: "file.citeSelection" },
+  ]);
+  const reviewComments = (thread: typeof threadRef) =>
+    useComposerDraftStore.getState().getComposerDraft(thread)?.reviewComments ?? [];
+  // What a rendered Markdown quote records: the quote, its comment and the lines it came from.
+  const quotes = (thread: typeof threadRef) =>
+    (useComposerDraftStore.getState().getComposerDraft(thread)?.citations ?? []).map((record) => {
+      const anchor = record.anchor?.kind === "file" ? record.anchor : undefined;
+      return {
+        path: anchor?.path,
+        lines: anchor?.lines && [anchor.lines.start, anchor.lines.end],
+        text: record.text,
+        comment: record.comment,
+        truncated: record.truncated ?? false,
+      };
+    });
+
+  it("cites the line of the text shown, not of a link's URL with the same word", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-rendered-markdown") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "[docs](https://example.test/reset)\n\nreset\n",
+      byteLength: 42,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await userEvent.dblClick(screen.getByText("reset", { exact: true }));
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Why?");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          path: "notes.md",
+          lines: [3, 3],
+          text: "reset",
+          comment: "Why?",
+        },
+      ]),
+    );
+    const [record] = useComposerDraftStore.getState().getComposerDraft(thread)?.citations ?? [];
+    expect(record?.anchor).toEqual({
+      kind: "file",
+      environmentId,
+      workspaceRoot: "/workspace",
+      path: "notes.md",
+      lines: { start: 3, end: 3, precision: "approximate" },
+    });
+    expect(useComposerDraftStore.getState().getComposerDraft(thread)?.prompt).toContain(
+      `(t3-context://v1/citation/${record?.contextId})`,
+    );
+  });
+
+  it("cites the whole chunk, never the lines after it, when raw HTML reshapes what renders", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-raw-html") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "Before<div>pick me\n\n> [!NOTE]\n> Alert\n",
+      byteLength: 40,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    // Words nests the alert inside the unclosed `<div>`.
+    await userEvent.dblClick(screen.getByText("pick me", { exact: false }), {
+      position: { x: 4, y: 8 },
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Here");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          path: "notes.md",
+          lines: [1, 4],
+          text: "pick",
+          comment: "Here",
+        },
+      ]),
+    );
+  });
+
+  it("cites the exact lines when a chunk's only raw HTML is a line break", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-inline-break") };
+    const contents = "Intro\n\nPlease reset the cache.\n\none<br> two <!-- note -->\n";
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await userEvent.dblClick(screen.getByText("Please reset", { exact: false }), {
+      position: { x: 4, y: 8 },
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Here");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ lines: [3, 3], text: "Please", comment: "Here" }]),
+    );
+  });
+
+  it("cites every footnote definition from the trailing section of a chunked file", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-footnote") };
+    const contents = [
+      "# Head",
+      "",
+      "See the note[^a].",
+      "",
+      "alpha ".repeat(700).trim(),
+      "",
+      "More[^b].",
+      "",
+      "[^a]: Alpha note.",
+      "[^b]: Beta note.",
+      "",
+    ].join("\n");
+    expect(splitMarkdown(contents).footnotes).toBeDefined();
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    // Its start, not its middle, which is the back link.
+    await userEvent.dblClick(screen.getByText("Beta note.", { exact: false }), {
+      position: { x: 4, y: 8 },
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Note");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          lines: [9, 10],
+          text: "Beta",
+          comment: "Note",
+        },
+      ]),
+    );
+  });
+
+  const citeSelection = async (from: Node, fromOffset: number, to: Node, toOffset: number) => {
+    // A key press lets the selection that follows show Cite without a pointer gesture.
+    await userEvent.keyboard("{Shift}");
+    document.getSelection()!.setBaseAndExtent(from, fromOffset, to, toOffset);
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Notes?");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+  };
+  const textOf = (screen: { getByText: typeof page.getByText }, text: string) =>
+    screen.getByText(text, { exact: false }).element().firstChild!;
+
+  it("cites every footnote a selection crosses, though notes render in reference order", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-footnotes-reordered") };
+    const contents = [
+      "See[^a], [^c], and [^b].",
+      "",
+      "[^a]: Alpha note.",
+      "[^b]: Beta note.",
+      "[^c]: Gamma note.",
+      "",
+    ].join("\n");
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("Beta note.", { exact: false })).toBeInTheDocument();
+    // The notes render Alpha, Gamma, Beta; Gamma's definition is last in the file.
+    await citeSelection(textOf(screen, "Alpha note."), 0, textOf(screen, "Beta note."), 10);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          lines: [3, 5],
+          text: expect.stringMatching(/^Alpha note\..*\nGamma note\..*\nBeta note\.$/s),
+        },
+      ]),
+    );
+  });
+
+  it("cites every footnote a selection crosses in the trailing section of a CRLF file", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-footnotes-split-crlf") };
+    const contents = [
+      "# Head",
+      "",
+      "See[^a] and[^c].",
+      "",
+      "alpha ".repeat(700).trim(),
+      "",
+      "More[^b].",
+      "",
+      "[^a]: Alpha note.",
+      "[^b]: Beta note.",
+      "[^c]: Gamma note.",
+      "",
+    ].join("\r\n");
+    expect(splitMarkdown(contents).footnotes).toBeDefined();
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("Beta note.", { exact: false })).toBeInTheDocument();
+    await citeSelection(textOf(screen, "Alpha note."), 0, textOf(screen, "Beta note."), 10);
+
+    await vi.waitFor(() => {
+      expect(quotes(thread)).toMatchObject([{ lines: [9, 11] }]);
+    });
+  });
+
+  it("quotes a line break and a code block's indentation and blank lines as selected", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-quote-text") };
+    const contents = "first<br>second\n\n```\nif (x) {\n  y();\n\n  z();\n}\n```\n";
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("second", { exact: false })).toBeInTheDocument();
+    const code = screen.container.querySelector("pre")!;
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    let last: Text | null = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (/\S/.test(node.textContent ?? "")) last = node as Text;
+    }
+    await citeSelection(textOf(screen, "first"), 0, last!, last!.length);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          lines: [1, 9],
+          text: "first\nsecond\n\nif (x) {\n  y();\n\n  z();\n}",
+          comment: "Notes?",
+        },
+      ]),
+    );
+  });
+
+  const codeTextEnds = (code: Element) => {
+    const walker = document.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (/\S/.test(node.textContent ?? "")) texts.push(node as Text);
+    }
+    return { first: texts[0]!, last: texts.at(-1)! };
+  };
+
+  it("quotes the spaces selected at the ends of a prose selection", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-boundary-spaces") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "one two three\n",
+      byteLength: 14,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("one two three")).toBeInTheDocument();
+    const paragraph = textOf(screen, "one two three");
+    await citeSelection(paragraph, 3, paragraph, 8);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ lines: [1, 1], text: " two ", comment: "Notes?" }]),
+    );
+  });
+
+  it("quotes a space selected beside inline formatting", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-spaces-beside-bold") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "one **two** three\n",
+      byteLength: 18,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("two")).toBeInTheDocument();
+    const bold = screen.container.querySelector("strong")!.firstChild!;
+    const before = bold.parentNode!.previousSibling!;
+    await citeSelection(before, before.textContent!.length - 1, bold, 3);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ text: " two", comment: "Notes?" }]),
+    );
+  });
+
+  it("quotes words when a long selection starts with more whitespace than a quote keeps", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-long-indent") };
+    const contents = `\`\`\`\n${`${" ".repeat(89)}\n`.repeat(100)}words\n\`\`\`\n`;
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("words", { exact: false })).toBeInTheDocument();
+    const code = screen.container.querySelector("pre")!;
+    const { last } = codeTextEnds(code);
+    const start = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
+    await citeSelection(start, 0, last, last.length);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ text: "words", comment: "Notes?" }]),
+    );
+  });
+
+  it("quotes no space the page collapsed beside a line break", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-space-after-break") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "one<br> two\n",
+      byteLength: 12,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("two", { exact: false })).toBeInTheDocument();
+    const one = textOf(screen, "one");
+    const two = screen.container.querySelector("br")!.nextSibling!;
+    await citeSelection(one, 3, two, two.textContent!.length);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ text: "two", comment: "Notes?" }]),
+    );
+  });
+
+  it("quotes the words of a Select All that starts in a titled fence of long whitespace", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-select-all-titled-fence") };
+    const contents = `\`\`\`ts title="setup.ts"\n${`${" ".repeat(89)}\n`.repeat(100)}words\n\`\`\`\n`;
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("words", { exact: false })).toBeInTheDocument();
+    const source = screen.container.querySelector("[data-markdown-chunk]")!;
+    await citeSelection(source, 0, source, source.childNodes.length);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([{ text: "words", comment: "Notes?" }]),
+    );
+  });
+
+  it("quotes a code line's indentation and Markdown characters literally", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-literal-code") };
+    const contents = "Intro\n\n````\n  **important** ```tick```\n````\n";
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("Intro")).toBeInTheDocument();
+    const code = screen.container.querySelector("pre")!;
+    const { last } = codeTextEnds(code);
+    const lineStart = document.createTreeWalker(code, NodeFilter.SHOW_TEXT).nextNode()!;
+    await citeSelection(lineStart, 0, last, last.length);
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          lines: [1, 5],
+          text: "  **important** ```tick```",
+          comment: "Notes?",
+        },
+      ]),
+    );
+  });
+
+  it("cites a rendered Markdown selection without a comment", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-without-comment") };
+    state.file = { relativePath: "notes.md", contents: "reset\n", byteLength: 6, truncated: false };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await userEvent.dblClick(screen.getByText("reset", { exact: true }));
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toEqual([
+        { path: "notes.md", lines: [1, 1], text: "reset", comment: undefined, truncated: false },
+      ]),
+    );
+  });
+
+  it("quotes a marked excerpt of a huge selection and cites all of its lines", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-huge-selection") };
+    const contents = `\`\`\`\n${"line of text\n".repeat(2_000)}\`\`\`\n`;
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("line of text", { exact: false }).first()).toBeVisible();
+    const { first, last } = codeTextEnds(screen.container.querySelector("pre")!);
+    await citeSelection(first, 0, last, last.length);
+
+    await vi.waitFor(() => {
+      const [quote] = quotes(thread);
+      expect(quote).toMatchObject({ lines: [1, 2_002], truncated: true, comment: "Notes?" });
+      expect(quote?.text).toMatch(/^(line of text\n)+line of te/);
+      expect(quote!.text.length).toBe(8_000);
+    });
+  });
+
+  it("adds the comment to the thread its draft became while it was written", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-promoted-thread") };
+    const draftId = DraftId.make("cite-promoted-draft");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(scopeProjectRef(environmentId, ProjectId.make("p")), draftId, {
+      threadId: thread.threadId,
+    });
+    state.file = {
+      relativePath: "notes.md",
+      contents: "one\n\ntwo\n",
+      byteLength: 9,
+      truncated: false,
+    };
+    await using screen = await render(
+      filePreview("notes.md", null, null, thread, { draftTarget: draftId }),
+    );
+    await userEvent.dblClick(screen.getByText("two", { exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Two?");
+
+    store.markDraftThreadPromoting(draftId);
+    store.finalizePromotedDraftThread(draftId);
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(scopeThreadRef(environmentId, thread.threadId))).toMatchObject([
+        { path: "notes.md", lines: [3, 3], text: "two", comment: "Two?" },
+      ]),
+    );
+  });
+
+  it("leaves out the next chunk when a selection ends at its start", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-chunk-boundary") };
+    const contents = `# Head\n\n${"alpha ".repeat(700).trim()}\n\nnext chunk\n`;
+    expect(splitMarkdown(contents).chunks).toHaveLength(2);
+    state.file = {
+      relativePath: "notes.md",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("next chunk")).toBeInTheDocument();
+    const long = screen.getByText("alpha alpha", { exact: false }).element().firstChild!;
+    const next = screen.getByText("next chunk").element().firstChild!;
+    // A key press lets the selection that follows show Cite without a pointer gesture.
+    await userEvent.keyboard("{Shift}");
+    document.getSelection()!.setBaseAndExtent(long, 0, next, 0);
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Long");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          path: "notes.md",
+          lines: [3, 3],
+          text: expect.stringMatching(/^alpha alpha.*alpha$/s),
+          comment: "Long",
+        },
+      ]),
+    );
+  });
+
+  it("quotes the lines the comment was opened on when the file changes meanwhile", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-file-changed") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "one\n\ntwo\n",
+      byteLength: 9,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await userEvent.tripleClick(screen.getByText("two", { exact: true }));
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Two?");
+
+    state.file = { ...state.file, contents: "zero\n\none\n\ntwo\n", byteLength: 15 };
+    await screen.rerender(filePreview("notes.md", null, null, thread));
+    await expect.element(screen.getByText("zero")).toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          path: "notes.md",
+          lines: [3, 3],
+          text: "two",
+          comment: "Two?",
+        },
+      ]),
+    );
+  });
+
+  it("reaches Cite with Tab and writes the comment from the keyboard", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-keyboard") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "# Notes\n\nSee [the docs](https://example.test) first.\n\nSecond paragraph.\n",
+      byteLength: 70,
+      truncated: false,
+    };
+    await using screen = await render(filePreview("notes.md", null, null, thread));
+    await userEvent.tripleClick(screen.getByText("See", { exact: false }));
+
+    const cite = page.getByRole("button", { name: "Cite selection in composer" });
+    await expect.element(cite).toBeVisible();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(cite).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    const textbox = page.getByRole("textbox", { name: /Comment on lines/ });
+    await expect.element(textbox).toHaveFocus();
+    await userEvent.keyboard("Link?");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+    await vi.waitFor(() =>
+      expect(quotes(thread)).toMatchObject([
+        {
+          path: "notes.md",
+          lines: [3, 3],
+          text: "See the docs first.",
+          comment: "Link?",
+        },
+      ]),
+    );
+  });
+
+  it("cites a mouse selection in rendered Markdown from the keyboard shortcut", async () => {
+    using _settings = setup();
+    const thread = { environmentId, threadId: ThreadId.make("cite-rendered-shortcut") };
+    state.file = {
+      relativePath: "notes.md",
+      contents: "# Notes\n\nFirst paragraph.\n\nSecond paragraph.\n",
+      byteLength: 44,
+      truncated: false,
+    };
+    await using screen = await render(
+      filePreview("notes.md", null, null, thread, { keybindings: citeKeybindings }),
+    );
+    await userEvent.tripleClick(screen.getByText("Second paragraph."));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}'{/${mod}}`);
+    await expect.element(page.getByRole("textbox", { name: /Comment on lines/ })).toHaveFocus();
+  });
+
+  it("opens the line comment form for text selected in the source editor", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("cite-source") };
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+      byteLength: 39,
+      truncated: false,
+    };
+    await using _screen = await render(filePreview("server.ts", null, null, thread));
+    // A triple click selects to the start of the next line, which the comment leaves out.
+    await userEvent.tripleClick(page.getByText("const b = 2;"));
+
+    await userEvent.click(page.getByRole("button", { name: "Cite selection in composer" }));
+    await userEvent.type(page.getByRole("textbox", { name: /Comment on lines/ }), "Rename");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(reviewComments(thread)).toMatchObject([
+        { filePath: "server.ts", startIndex: 1, endIndex: 1, text: "Rename" },
+      ]),
+    );
+  });
+
+  it("opens the line comment form from the keyboard in the source editor, which keeps Tab", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const thread = { environmentId, threadId: ThreadId.make("cite-source-keyboard") };
+    state.file = {
+      relativePath: "server.ts",
+      contents: "const a = 1;\nconst b = 2;\nconst c = 3;\n",
+      byteLength: 39,
+      truncated: false,
+    };
+    await using _screen = await render(
+      filePreview("server.ts", null, null, thread, { keybindings: citeKeybindings }),
+    );
+    await userEvent.tripleClick(page.getByText("const c = 3;"));
+    await expect
+      .element(page.getByRole("button", { name: "Cite selection in composer" }))
+      .toBeVisible();
+
+    const mod = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await userEvent.keyboard(`{${mod}>}'{/${mod}}`);
+    const textbox = page.getByRole("textbox", { name: /Comment on lines/ });
+    await expect.element(textbox).toHaveFocus();
+    await userEvent.keyboard("Rename");
+    await userEvent.click(page.getByRole("button", { name: "Comment" }));
+
+    await vi.waitFor(() =>
+      expect(reviewComments(thread)).toMatchObject([
+        { filePath: "server.ts", startIndex: 2, endIndex: 2, text: "Rename" },
+      ]),
+    );
   });
 });
 

@@ -8962,6 +8962,14 @@
     },
     " characters."
   ],
+  "b347abf1deedde1c": [
+    "Comments can contain up to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " characters."
+  ],
   "4ba4497d44b69930": "Could not open the cited response",
   "9589508432b3f913": "Click the citation to try again.",
   "6d81f52fa8882a54": "The quoted text has changed",
@@ -16865,6 +16873,7 @@
   "b9dfc7a0e0eda610": "Reopen Closed Tab",
   "e18fd44f484b3828": "Preview: Focus URL",
   "12d674360d35e41c": "Preview: Find on Page",
+  "a67adb91d760f9c9": "File: Cite Selection",
   "1ff0e38c0910f5b9": ["Thread: Jump: ", ["n"]],
   "e4578896f73e2944": ["Model Picker: Jump: ", ["n"]],
   "c173c8bbc749f2b9": ["Run Script: ", ["name"]],
@@ -22137,5 +22146,6 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "1e72916316f1e93e": ["Open quoted file: ", ["label"]]
 }

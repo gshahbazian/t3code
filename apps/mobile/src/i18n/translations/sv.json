@@ -6530,6 +6530,9 @@
     ["btw"],
     " för att spara det."
   ],
+  "e0230f6de01c8d87": "Meddelandet är för långt för att skickas. Korta ner det eller ta bort ett citat för att spara det.",
+  "8673299cb93f3067": "Meddelandet är för långt",
+  "5d251b664d45dfcb": "Meddelandet är för långt för att skickas. Korta ner det eller ta bort ett citat.",
   "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
@@ -12688,5 +12691,8 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "4a1a8ac1bd977f25": [["path"], ", rad ", ["line"]],
+  "6aab890ca8f2bc2e": [["path"], ", rader ", ["start"], "–", ["end"]],
+  "7bc57c2e0b2adf6f": "Ta bort lite kontext från utkastet och citera sedan texten igen."
 }

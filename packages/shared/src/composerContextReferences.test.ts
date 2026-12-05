@@ -12,11 +12,13 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
   composerContextProviderTextForDisplay,
+  contextReferenceInsertionPoint,
   formatComposerContextHref,
   formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
+  providerInputLength,
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
@@ -122,6 +124,48 @@ describe("labels and reference links", () => {
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
     expect(isImageReferencesOnly("  ")).toBe(false);
+  });
+});
+
+describe("contextReferenceInsertionPoint", () => {
+  // regression: a quote cited with the caret in a code block landed as literal text, dropping its record
+  it("moves a reference out of code so the context parser reads it", () => {
+    const reference = "[quote](t3-context://v1/citation/ctx_1)";
+    const insert = (text: string, cursor: number) => {
+      const point = contextReferenceInsertionPoint(text, cursor);
+      const lead = point.leadingNewline ? "\n" : "";
+      return `${text.slice(0, point.offset)}${lead}${reference} ${text.slice(point.offset)}`;
+    };
+    const cases = [
+      ["See ```\nconst a = 1;\n``` below", "const a".length],
+      ["```\nconst a = 1;\n```\nafter", "```\nconst".length],
+      ["Before\n```\nconst a = 1;\n```", "Before\n```\nconst".length],
+      ["Use `npm run build` here", "Use `npm".length],
+    ] as const;
+    for (const [text, cursor] of cases) {
+      const next = insert(text, cursor);
+      expect(collectComposerContextReferences(next).map((occurrence) => occurrence.source)).toEqual(
+        [reference],
+      );
+    }
+    expect(insert("```\nconst a = 1;\n```\nafter", 6)).toBe(
+      `\`\`\`\nconst a = 1;\n\`\`\`\n${reference} after`,
+    );
+    expect(contextReferenceInsertionPoint("Use `npm run build` here", 8)).toEqual({
+      offset: "Use `npm run build`".length,
+      leadingNewline: false,
+    });
+  });
+
+  it("keeps a caret outside code where it is", () => {
+    expect(contextReferenceInsertionPoint("plain text", 5)).toEqual({
+      offset: 5,
+      leadingNewline: false,
+    });
+    expect(contextReferenceInsertionPoint("`code` after", "`code`".length)).toEqual({
+      offset: "`code`".length,
+      leadingNewline: false,
+    });
   });
 });
 
@@ -485,6 +529,14 @@ describe("provider projection", () => {
     );
     const literal = projected.replace("&lt;CONTEXT>", "&lt;div>");
     expect(composerContextProviderTextForDisplay(literal)).toBe(literal);
+  });
+
+  it("keeps a quote whose record an older client dropped as a named, unavailable marker", () => {
+    const input = { text: "see [the quote](t3-context://v1/citation/citation_q1)", records: [] };
+    expect(projectComposerContextForProvider(input)).toBe(
+      'see [Citation: the quote; ref=citation_q1]\n\n<t3_context version="1">\n<context kind="citation" id="citation_q1" unavailable="true"/>\n</t3_context>',
+    );
+    expect(providerInputLength(input)).toBe(input.text.length);
   });
 
   it("marks duplicate identities unavailable instead of choosing one payload", () => {

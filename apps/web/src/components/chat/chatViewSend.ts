@@ -306,6 +306,14 @@ export async function rewindToMessage(input: {
     store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
       appendReference: false,
     });
+    store.setCitationContexts(
+      draftTarget,
+      withRestored(
+        store.getComposerDraft(draftTarget)?.citations,
+        mentions.citations,
+        (record) => record.contextId,
+      ),
+    );
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };
@@ -367,6 +375,10 @@ export function restoreComposerDraft(
       snapshot.environmentContexts,
       (record) => record.contextId,
     ),
+  );
+  store.setCitationContexts(
+    draftTarget,
+    withRestored(current?.citations, snapshot.citations, (record) => record.contextId),
   );
   return images;
 }

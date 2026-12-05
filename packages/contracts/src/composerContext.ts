@@ -2,14 +2,22 @@ import * as Schema from "effect/Schema";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 
-import { AssistantCitation } from "./assistantCitations.ts";
+import {
+  ASSISTANT_CITATION_CONTEXT_LENGTH,
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  ASSISTANT_CITATION_MAX_ID_LENGTH,
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  AssistantCitation,
+} from "./assistantCitations.ts";
 import {
   EnvironmentId,
+  MessageId,
   ForwardCompatibleArray,
   GuestMessageId,
   GuestShareId,
   NonNegativeInt,
   PositiveInt,
+  ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -30,6 +38,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "thread",
   "environment",
   "response",
+  "citation",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
 
@@ -260,6 +269,63 @@ export const ResponseContextRecord = Schema.Struct({
 });
 export type ResponseContextRecord = typeof ResponseContextRecord.Type;
 
+export const COMPOSER_CONTEXT_CITATION_TEXT_MAX_CHARS = ASSISTANT_CITATION_MAX_TEXT_LENGTH;
+export const COMPOSER_CONTEXT_CITATION_COMMENT_MAX_CHARS = ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
+
+/** Text selected in an assistant message, found again by the same selector as `AssistantCitation`. */
+export const CitationMessageAnchor = Schema.Struct({
+  kind: Schema.Literal("message"),
+  environmentId: EnvironmentId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
+  threadId: ThreadId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
+  messageId: MessageId.check(Schema.isMaxLength(ASSISTANT_CITATION_MAX_ID_LENGTH)),
+  start: NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
+  end: NonNegativeInt.check(Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)),
+  prefix: Schema.String.check(Schema.isMaxLength(ASSISTANT_CITATION_CONTEXT_LENGTH)),
+  suffix: Schema.String.check(Schema.isMaxLength(ASSISTANT_CITATION_CONTEXT_LENGTH)),
+}).check(Schema.makeFilter((anchor) => anchor.end > anchor.start));
+export type CitationMessageAnchor = typeof CitationMessageAnchor.Type;
+
+/** Lines are 1-based; `approximate` lines hold the quote but may be wider than it. */
+export const CitationFileAnchor = Schema.Struct({
+  kind: Schema.Literal("file"),
+  environmentId: EnvironmentId,
+  projectId: Schema.optionalKey(ProjectId),
+  /** The workspace (checkout or worktree) `path` is relative to. */
+  workspaceRoot: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(4_096))),
+  path: Schema.NonEmptyString.check(Schema.isMaxLength(4_096)),
+  lines: Schema.optionalKey(
+    Schema.Struct({
+      start: PositiveInt,
+      end: PositiveInt,
+      precision: Schema.Literals(["exact", "approximate"]),
+    }).check(Schema.makeFilter((lines) => lines.end >= lines.start)),
+  ),
+});
+export type CitationFileAnchor = typeof CitationFileAnchor.Type;
+
+export const CitationAnchor = Schema.Union([CitationMessageAnchor, CitationFileAnchor]);
+export type CitationAnchor = typeof CitationAnchor.Type;
+
+/**
+ * Text the user quoted, with their optional comment on it. `text` is authoritative; `anchor` is
+ * a best-effort way back to the source, which may have changed or gone.
+ */
+export const CitationContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("citation"),
+  text: Schema.String.check(
+    Schema.isMaxLength(COMPOSER_CONTEXT_CITATION_TEXT_MAX_CHARS),
+    Schema.makeFilter((text) => text.trim().length > 0),
+  ),
+  comment: Schema.optionalKey(
+    Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_CITATION_COMMENT_MAX_CHARS)),
+  ),
+  /** The selection was longer than `text`, which keeps its start. */
+  truncated: Schema.optionalKey(Schema.Boolean),
+  anchor: Schema.optionalKey(CitationAnchor),
+});
+export type CitationContextRecord = typeof CitationContextRecord.Type;
+
 const isJson = Schema.is(Schema.Json);
 
 /** Excludes known discriminators so malformed known records fail their own schema. */
@@ -292,6 +358,7 @@ export const KnownComposerContextRecord = Schema.Union([
   ThreadContextRecord,
   EnvironmentContextRecord,
   ResponseContextRecord,
+  CitationContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;
 

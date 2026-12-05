@@ -1,4 +1,8 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type AssistantCitation,
+  type CitationContextRecord,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
@@ -28,17 +32,57 @@ function contextAfter(suffix: string) {
   return `${cut.slice(0, cut.lastIndexOf(" "))}…`;
 }
 
-export function AssistantCitationSheet(props: {
-  readonly citation: AssistantCitation;
+interface QuoteSheetProps {
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
-}) {
+}
+
+export function AssistantCitationSheet(
+  props: QuoteSheetProps & { readonly citation: AssistantCitation },
+) {
+  const { citation, ...rest } = props;
+  return <QuoteSheet {...rest} quote={citation} message={citation} />;
+}
+
+/** A `citation` record: chat quotes jump to their message, file quotes name their lines. */
+export function CitationRecordSheet(
+  props: QuoteSheetProps & { readonly record: CitationContextRecord },
+) {
+  const gt = useGT();
+  const { record, ...rest } = props;
+  const anchor = record.anchor;
+  if (anchor?.kind === "message") {
+    return <QuoteSheet {...rest} quote={{ ...anchor, ...record }} message={anchor} />;
+  }
+  if (anchor?.kind !== "file") return <QuoteSheet {...rest} quote={record} />;
+  let fileSource = anchor.path;
+  if (anchor.lines && anchor.lines.start === anchor.lines.end) {
+    fileSource = gt`${{ path: anchor.path }}, line ${{ line: anchor.lines.start }}`;
+  } else if (anchor.lines) {
+    fileSource = gt`${{ path: anchor.path }}, lines ${{ start: anchor.lines.start }}–${{ end: anchor.lines.end }}`;
+  }
+  return <QuoteSheet {...rest} quote={record} fileSource={fileSource} />;
+}
+
+function QuoteSheet(
+  props: QuoteSheetProps & {
+    readonly quote: {
+      readonly text: string;
+      readonly comment?: string | undefined;
+      readonly prefix?: string;
+      readonly suffix?: string;
+    };
+    readonly message?: Pick<AssistantCitation, "environmentId" | "threadId" | "messageId">;
+    readonly fileSource?: string;
+  },
+) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
   const insets = useSafeAreaInsets();
-  const citation = props.citation;
+  const citation = props.quote;
+  const message = props.message;
   const [comment, setComment] = useState(citation.comment ?? "");
   const commentChanged = comment.trim() !== (citation.comment ?? "");
   const commentTooLong = commentChanged && props.canChangeComment?.(comment) === false;
@@ -68,11 +112,16 @@ export function AssistantCitationSheet(props: {
         <View className="flex-row gap-3 rounded-2xl bg-grouped-card p-4">
           <View className="w-1 rounded-full bg-primary" />
           <Text selectable textRole="body" className="min-w-0 flex-1 text-foreground-muted">
-            {contextBefore(citation.prefix)}
+            {contextBefore(citation.prefix ?? "")}
             <Text className="font-t3-medium text-foreground">{citation.text}</Text>
-            {contextAfter(citation.suffix)}
+            {contextAfter(citation.suffix ?? "")}
           </Text>
         </View>
+        {props.fileSource && (
+          <Text selectable textRole="body" className="text-foreground-muted">
+            {props.fileSource}
+          </Text>
+        )}
         {props.onCommentChange ? (
           <ListSection title={gt({ context: "noun" })`Comment`}>
             <TextInput
@@ -102,16 +151,18 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
+          {message && (
+            <ListActionRow
+              icon="arrow.up.right"
+              label={gt`Go to message`}
+              onPress={() => {
+                if (commentTooLong) return;
+                close();
+                requestThreadMessageJump(scopedThreadKey(message), message.messageId);
+                openLinkedThread(message);
+              }}
+            />
+          )}
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy quote`}

@@ -104,7 +104,11 @@ import {
   environmentContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
-import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
+import { citationContextRecord, withCitationComment } from "@t3tools/shared/citationContext";
 import {
   copiedComposerAttachmentFile,
   rememberCopiedComposerAttachments,
@@ -907,6 +911,61 @@ describe("composerDraftStore environment contexts", () => {
     const store = useComposerDraftStore.getState();
     store.addEnvironmentContexts(threadRef, [vps]);
     store.setEnvironmentContexts(threadRef, []);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+});
+
+describe("composerDraftStore citations", () => {
+  const threadId = ThreadId.make("thread-with-quote");
+  const threadRef = scopeThreadRef(TEST_ENVIRONMENT_ID, threadId);
+  const quote = citationContextRecord({
+    id: "q1",
+    text: "## Setup\nRun `vp i` first.",
+    anchor: {
+      kind: "file",
+      environmentId: TEST_ENVIRONMENT_ID,
+      workspaceRoot: "/repo",
+      path: "docs/guide.md",
+      lines: { start: 3, end: 4, precision: "approximate" },
+    },
+  });
+
+  beforeEach(resetComposerDraftStore);
+
+  it("keeps a quote and its comment through persistence and sends the record", () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "Look at");
+    store.addCitationContext(threadRef, quote);
+    store.updateCitationContext(threadRef, withCitationComment(quote, "still needed?"));
+
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.citations).toEqual([{ ...quote, comment: "still needed?" }]);
+    expect(draft?.prompt).toBe(`Look at ${formatComposerContextReference(quote)} `);
+
+    const merge = useComposerDraftStore.persist.getOptions().merge!;
+    const hydrated = merge(
+      JSON.parse(
+        JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+      ),
+      useComposerDraftStore.getInitialState(),
+    );
+    const restored = hydrated.draftsByThreadKey[scopedThreadKey(threadRef)];
+    expect(restored?.citations).toEqual(draft?.citations);
+    expect(restored?.prompt).toBe(draft?.prompt);
+    expect(
+      buildMessageContext({
+        terminalContexts: [],
+        reviewComments: [],
+        previewAnnotations: [],
+        citations: restored?.citations ?? [],
+      })?.records,
+    ).toEqual(draft?.citations);
+  });
+
+  it("drops the record with the chip and removes an otherwise empty draft", () => {
+    const store = useComposerDraftStore.getState();
+    store.addCitationContext(threadRef, quote);
+    store.setCitationContexts(threadRef, []);
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
   });
 });

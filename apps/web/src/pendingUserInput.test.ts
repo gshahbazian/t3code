@@ -1,4 +1,6 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { citationContextRecord } from "@t3tools/shared/citationContext";
 import { describe, expect, it } from "vite-plus/test";
 import { formatInlineContextReference } from "./lib/composerContextReferences";
 import { threadContextReference } from "./lib/composerContextRecords";
@@ -58,6 +60,7 @@ describe("projectPendingUserInputAnswer", () => {
     const records = answerContextRecords(undefined, {
       reviewComments: [reviewComment],
       previewAnnotations: [annotation],
+      citations: [],
     });
     const answer = `See my notes: ${records
       .map((record) =>
@@ -72,6 +75,44 @@ describe("projectPendingUserInputAnswer", () => {
     expect(projected).toContain("Rename this to line two updated");
     expect(projected).toContain("+line two changed");
     expect(projected).toContain(`comment: ${annotation.comment}`);
+  });
+
+  // regression: a quote in an answer reached the provider as a bare chip or an encoded link
+  it("sends quotes as readable text with their comments", () => {
+    const fileQuote = citationContextRecord({
+      id: "file-quote",
+      text: "Rendered heading",
+      comment: "Tighten this",
+      anchor: {
+        kind: "file",
+        environmentId: EnvironmentId.make("env-answer"),
+        workspaceRoot: "/repo",
+        path: "README.md",
+      },
+    });
+    const draft = { reviewComments: [], previewAnnotations: [], citations: [fileQuote] };
+    const link = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env-answer"),
+      threadId: ThreadId.make("reference-thread"),
+      messageId: MessageId.make("assistant-1"),
+      text: "Earlier answer",
+      start: 0,
+      end: 14,
+      prefix: "",
+      suffix: "",
+      comment: "Why this?",
+    });
+    const answer = `${formatInlineContextReference({ kind: "citation", contextId: fileQuote.contextId, label: fileQuote.label })} and ${link}`;
+
+    const projected = projectPendingUserInputAnswer(answer, answerContextRecords(undefined, draft));
+
+    expect(projected).not.toContain("t3-context:");
+    expect(projected).not.toContain("t3-citation:");
+    expect(projected).toContain("Rendered heading");
+    expect(projected).toContain("Tighten this");
+    expect(projected).toContain('"text": "Earlier answer"');
+    expect(projected).toContain('"comment": "Why this?"');
   });
 
   // regression: #18789 answers to pending questions lost exact text and option values

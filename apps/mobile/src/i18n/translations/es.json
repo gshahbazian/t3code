@@ -6575,6 +6575,9 @@
     ["btw"],
     " para guardarlo."
   ],
+  "e0230f6de01c8d87": "Este mensaje es demasiado largo para enviarlo. Acórtalo o quita una cita para guardarlo.",
+  "8673299cb93f3067": "Mensaje demasiado largo",
+  "5d251b664d45dfcb": "Este mensaje es demasiado largo para enviarlo. Acórtalo o quita una cita.",
   "ee73f305272c8fa9": "No se pudo guardar el mensaje en cola",
   "bec1ad1f8e0c8823": "Tu edición sigue en el cuadro de mensaje.",
   "38e12614234123c2": "Puede que ya haya empezado. Tu edición sigue en el cuadro de mensaje.",
@@ -12823,5 +12826,8 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "4a1a8ac1bd977f25": [["path"], ", línea ", ["line"]],
+  "6aab890ca8f2bc2e": [["path"], ", líneas ", ["start"], "–", ["end"]],
+  "7bc57c2e0b2adf6f": "Quita algo de contexto del borrador y vuelve a citar el texto."
 }

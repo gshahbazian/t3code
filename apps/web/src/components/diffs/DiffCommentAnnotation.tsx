@@ -1,5 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { reviewCommentRangeText } from "~/lib/composerContextRecords";
 import { isMacPlatform } from "~/lib/utils";
 import { MessageCircle, Trash2 } from "lucide-react";
@@ -43,6 +43,9 @@ interface DiffCommentAnnotationProps {
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
+  /** The comment is optional, as on a quote. */
+  allowEmpty?: boolean;
+  maxLength?: number;
   /** Set only for pull request comments, where `@` completes the repository's users. */
   completionScope?: PullRequestCompletionScope | null;
 }
@@ -63,6 +66,8 @@ export function DiffCommentAnnotation({
   pending = false,
   secondaryAction,
   focusOnMount = true,
+  allowEmpty = false,
+  maxLength,
   completionScope = null,
 }: DiffCommentAnnotationProps) {
   const gt = useGT();
@@ -70,6 +75,8 @@ export function DiffCommentAnnotation({
   const [localDraftText, setLocalDraftText] = useState("");
   const displayedText = kind === "draft" && !onTextChange ? localDraftText : text;
   const trimmedText = displayedText.trim();
+  const fits = (value: string) => maxLength === undefined || value.trim().length <= maxLength;
+  const tooLong = !fits(displayedText);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the draft textarea on the next animation frame after mount
@@ -118,7 +125,7 @@ export function DiffCommentAnnotation({
     allowEmpty = false,
   ) => {
     const finish = (value: string) => {
-      if (!pending && (allowEmpty || value.trim())) action(value.trim());
+      if (!pending && (allowEmpty || value.trim()) && fits(value)) action(value.trim());
     };
     if (speech) speech.submitAfterDictation(finish);
     else finish(displayedText);
@@ -158,6 +165,7 @@ export function DiffCommentAnnotation({
         dir={textDirection(displayedText)}
         placeholder={placeholder ?? gt`Add a comment…`}
         aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
+        aria-invalid={tooLong || undefined}
         onValueChange={onTextChange ?? setLocalDraftText}
         onFocus={(event) => {
           const end = event.currentTarget.value.length;
@@ -169,12 +177,26 @@ export function DiffCommentAnnotation({
             event.stopPropagation();
             return;
           }
-          if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
+          if (
+            isCommentSubmitShortcut(
+              event,
+              trimmedText,
+              pending,
+              allowEmpty || speech?.blocksSubmission,
+            )
+          ) {
             event.preventDefault();
-            submit(speech, onComment);
+            submit(speech, onComment, allowEmpty);
           }
         }}
       />
+      {tooLong && (
+        <p role="status" className="pt-1 text-xs text-destructive">
+          <T>
+            Comments can contain up to <Var>{maxLength?.toLocaleString()}</Var> characters.
+          </T>
+        </p>
+      )}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="mr-auto text-3xs text-muted-foreground/70">
           {gt`${{ shortcut }} to send`}
@@ -190,6 +212,7 @@ export function DiffCommentAnnotation({
             disabled={
               speech?.preparing ||
               pending ||
+              tooLong ||
               (!speech?.blocksSubmission && !secondaryAction.allowEmpty && !trimmedText)
             }
             onClick={() => submit(speech, secondaryAction.onAction, secondaryAction.allowEmpty)}
@@ -200,8 +223,13 @@ export function DiffCommentAnnotation({
         ) : null}
         <Button
           size="xs"
-          disabled={speech?.preparing || pending || (!speech?.blocksSubmission && !trimmedText)}
-          onClick={() => submit(speech, onComment)}
+          disabled={
+            speech?.preparing ||
+            pending ||
+            tooLong ||
+            (!speech?.blocksSubmission && !allowEmpty && !trimmedText)
+          }
+          onClick={() => submit(speech, onComment, allowEmpty)}
         >
           {submitLabel ?? gt({ context: "verb, submit button" })`Comment`}
         </Button>

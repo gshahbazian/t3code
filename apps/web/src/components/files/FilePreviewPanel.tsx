@@ -8,6 +8,7 @@ import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
   AuthPreviewOperateScope,
+  COMPOSER_CONTEXT_CITATION_COMMENT_MAX_CHARS,
   type EditorId,
   type EnvironmentId,
   type ProjectId,
@@ -78,13 +79,20 @@ import { observeResize } from "~/lib/observeResize";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+import { isFileCiteSelectionShortcut } from "~/keybindings";
 import type { ChatFileAttachment } from "~/types";
 import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { Popover, PopoverPopup } from "~/components/ui/popover";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import {
+  type DraftId,
+  resolveLiveComposerDraftTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
+import { citationContextRecord } from "@t3tools/shared/citationContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
@@ -132,6 +140,15 @@ import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
+import { SelectionCiteButton, type CiteSelection } from "../SelectionCiteButton";
+import {
+  editorSelectionLines,
+  RENDERED_MARKDOWN_SOURCES,
+  renderedSelectionEnds,
+  renderedSelectionLines,
+  renderedSelectionText,
+  shadowSelectionRange,
+} from "./fileSelectionLines";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
@@ -910,6 +927,7 @@ interface EditableFileSurfaceProps {
   cwd: string;
   relativePath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
+  keybindings: ResolvedKeybindingsConfig;
   contents: string;
   resolvedTheme: "light" | "dark";
   revealRequestId: number;
@@ -930,6 +948,7 @@ function EditableFileSurface({
   cwd,
   relativePath,
   composerDraftTarget,
+  keybindings,
   contents,
   resolvedTheme,
   revealRequestId,
@@ -955,7 +974,8 @@ function EditableFileSurface({
   const setSelectedRange = (range: SelectedLineRange | null) => {
     setSelectionOverride({ revealRequestId, range });
   };
-  const surfaceRef = useRef<HTMLDivElement>(null);
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const fileContainerRef = useRef<HTMLElement | null>(null);
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
@@ -1098,25 +1118,40 @@ function EditableFileSurface({
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
-    const root = surfaceRef.current;
-    if (!root) return;
+    if (!surface) return;
     return installFileEditorDismissal({
-      root,
+      root: surface,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
       isBlocked: () => hasOpenCommentForm,
       onDismiss: () => setSelectedRange(null),
     });
-  }, [hasOpenCommentForm, setSelectedRange]);
+  }, [hasOpenCommentForm, setSelectedRange, surface]);
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
     setSelectedRange(range);
     if (range) {
       beginComment(range);
     }
   };
+  const resolveTextSelection = (): CiteSelection<SelectedLineRange> | null => {
+    if (hasOpenCommentForm) return null;
+    const selection = editorRef.current?.getViewState().selections?.at(-1);
+    if (!selection) return null;
+    const lines = editorSelectionLines(selection);
+    const root = fileContainerRef.current?.shadowRoot;
+    if (!lines || !root) return null;
+    const range = shadowSelectionRange(root);
+    if (!range) return null;
+    return {
+      rects: [...range.getClientRects()],
+      value: { start: lines.startLine, end: lines.endLine },
+    };
+  };
 
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
+    fileContainerRef.current = null;
+    if (phase !== "unmount") fileContainerRef.current = fileContainer;
 
     if (selectionFrameRef.current !== null) {
       cancelAnimationFrame(selectionFrameRef.current);
@@ -1133,7 +1168,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div ref={setSurface} className="flex min-h-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1197,14 +1232,33 @@ function EditableFileSurface({
           />
         </Virtualizer>
       </div>
+      <SelectionCiteButton
+        surface={surface}
+        resolve={resolveTextSelection}
+        onCite={handleLineSelectionEnd}
+        isCiteShortcut={(event) => isFileCiteSelectionShortcut(event, keybindings)}
+      />
     </EditProvider>
   );
 }
 
+interface MarkdownCommentDraft {
+  readonly id: string;
+  readonly startLine: number;
+  readonly endLine: number;
+  /** The selected text; the lines hold it but, mapped from rendered blocks, can be wider. */
+  readonly quote: ReturnType<typeof renderedSelectionText>;
+  readonly anchor: DOMRect;
+  readonly composerDraftTarget: EditableFileSurfaceProps["composerDraftTarget"];
+}
+
 function RenderedMarkdownSurface({
   environmentId,
+  projectId,
   cwd,
   relativePath,
+  composerDraftTarget,
+  keybindings,
   contents,
   threadRef,
   workspaceMutationId,
@@ -1213,7 +1267,6 @@ function RenderedMarkdownSurface({
 }: Omit<
   EditableFileSurfaceProps,
   | "resolvedTheme"
-  | "composerDraftTarget"
   | "revealLine"
   | "revealRequestId"
   | "wordWrap"
@@ -1236,16 +1289,130 @@ function RenderedMarkdownSurface({
         setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
         changeFileSaveSession(saveTarget, nextContents);
       };
+  const messages = useMessages();
+  const gt = useGT();
+  const addCitationContext = useComposerDraftStore((store) => store.addCitationContext);
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const [commentDraft, setCommentDraft] = useState<MarkdownCommentDraft | null>(null);
+  const markdown = splitMarkdown(contents);
+
+  const resolveTextSelection = () => {
+    const selection = document.getSelection();
+    if (!surface || !selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    if (!range.intersectsNode(surface)) return null;
+    const ends = renderedSelectionEnds(
+      range,
+      Array.from(surface.querySelectorAll(RENDERED_MARKDOWN_SOURCES)),
+    );
+    if (!ends) return null;
+    // Measure what the selection holds, not an end Chrome put past it.
+    const content = document.createRange();
+    content.setStart(ends.start.node, ends.start.offset);
+    content.setEnd(ends.end.node, ends.end.offset);
+    return { rects: [...content.getClientRects()], value: ends };
+  };
+  const closeCommentDraft = () => setCommentDraft(null);
 
   return (
-    <ChunkedMarkdown
-      {...splitMarkdown(contents)}
-      cwd={cwd}
-      relativePath={relativePath}
-      threadRef={threadRef}
-      workspaceMutationId={workspaceMutationId}
-      onTaskListChange={onTaskListChange}
-    />
+    <>
+      <div ref={setSurface} className="flex min-h-0 flex-1 flex-col">
+        <ChunkedMarkdown
+          {...markdown}
+          cwd={cwd}
+          relativePath={relativePath}
+          threadRef={threadRef}
+          workspaceMutationId={workspaceMutationId}
+          onTaskListChange={onTaskListChange}
+        />
+      </div>
+      <SelectionCiteButton
+        surface={surface}
+        resolve={resolveTextSelection}
+        tabToCite
+        isCiteShortcut={(event) => isFileCiteSelectionShortcut(event, keybindings)}
+        onCite={(ends, anchor) => {
+          const lines = renderedSelectionLines(ends, markdown, contents);
+          if (!lines) return;
+          const quote = renderedSelectionText(ends);
+          if (!quote.text.trim()) return;
+          window.getSelection()?.removeAllRanges();
+          setCommentDraft({
+            id: nextFileCommentId(),
+            ...lines,
+            quote,
+            anchor,
+            composerDraftTarget,
+          });
+        }}
+      />
+      <Popover
+        open={commentDraft !== null}
+        onOpenChange={(open) => {
+          if (!open) closeCommentDraft();
+        }}
+      >
+        {commentDraft && (
+          <PopoverPopup
+            anchor={{ getBoundingClientRect: () => commentDraft.anchor }}
+            side="bottom"
+            align="start"
+            padding="none"
+            width="lg"
+          >
+            <DiffCommentAnnotation
+              key={commentDraft.id}
+              environmentId={environmentId}
+              projectId={projectId}
+              ownerKey={JSON.stringify([
+                environmentId,
+                commentDraft.composerDraftTarget,
+                relativePath,
+                commentDraft.id,
+              ])}
+              kind="draft"
+              rangeLabel={formatFileCommentRange(
+                commentDraft.startLine,
+                commentDraft.endLine,
+                messages,
+              )}
+              text=""
+              placeholder={gt`Add an optional comment...`}
+              allowEmpty
+              maxLength={COMPOSER_CONTEXT_CITATION_COMMENT_MAX_CHARS}
+              onCancel={closeCommentDraft}
+              onComment={(text) => {
+                // A first send can promote the draft the comment was opened on to a thread.
+                addCitationContext(
+                  resolveLiveComposerDraftTarget(commentDraft.composerDraftTarget) ??
+                    composerDraftTarget,
+                  citationContextRecord({
+                    id: commentDraft.id,
+                    text: commentDraft.quote.text,
+                    comment: text,
+                    truncated: commentDraft.quote.truncated,
+                    anchor: {
+                      kind: "file",
+                      environmentId,
+                      ...(projectId ? { projectId } : {}),
+                      workspaceRoot: cwd,
+                      path: relativePath,
+                      // Mapped from rendered blocks, the lines hold the quote but can be wider.
+                      lines: {
+                        start: commentDraft.startLine,
+                        end: commentDraft.endLine,
+                        precision: "approximate",
+                      },
+                    },
+                  }),
+                );
+                closeCommentDraft();
+              }}
+            />
+          </PopoverPopup>
+        )}
+      </Popover>
+    </>
   );
 }
 
@@ -1970,8 +2137,11 @@ function FilePreviewPanelContent({
               <RenderedMarkdownSurface
                 key={relativePath}
                 environmentId={environmentId}
+                projectId={projectId}
                 cwd={cwd}
                 relativePath={relativePath}
+                composerDraftTarget={composerDraftTarget}
+                keybindings={keybindings}
                 threadRef={threadRef}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
@@ -2010,6 +2180,7 @@ function FilePreviewPanelContent({
                   cwd={cwd}
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
+                  keybindings={keybindings}
                   contents={file.data.contents}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}

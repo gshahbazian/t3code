@@ -10046,6 +10046,14 @@
     },
     " znaków."
   ],
+  "b347abf1deedde1c": [
+    "Komentarze mogą zawierać do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " znaków."
+  ],
   "4ba4497d44b69930": "Nie udało się otworzyć cytowanej odpowiedzi",
   "9589508432b3f913": "Kliknij cytat, aby ponowić.",
   "6d81f52fa8882a54": "Zacytowany tekst się zmienił",
@@ -18468,6 +18476,7 @@
   "b9dfc7a0e0eda610": "Ponownie otwórz zamkniętą kartę",
   "e18fd44f484b3828": "Podgląd: Przejdź do adresu URL",
   "12d674360d35e41c": "Podgląd: Znajdź na stronie",
+  "a67adb91d760f9c9": "Plik: Cytuj zaznaczenie",
   "1ff0e38c0910f5b9": ["Wątek: Przejdź do: ", ["n"]],
   "e4578896f73e2944": ["Selektor modeli: Przejdź do: ", ["n"]],
   "c173c8bbc749f2b9": ["Uruchom skrypt: ", ["name"]],
@@ -24046,5 +24055,6 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "1e72916316f1e93e": ["Otwórz cytowany plik: ", ["label"]]
 }

@@ -343,6 +343,14 @@
       "types": "./src/diffExcerpt.ts",
       "import": "./src/diffExcerpt.ts"
     },
+    "./quotedText": {
+      "types": "./src/quotedText.ts",
+      "import": "./src/quotedText.ts"
+    },
+    "./citationContext": {
+      "types": "./src/citationContext.ts",
+      "import": "./src/citationContext.ts"
+    },
     "./composerContextLegacy": {
       "types": "./src/composerContextLegacy.ts",
       "import": "./src/composerContextLegacy.ts"
